@@ -291,6 +291,7 @@ pub fn menu(ui: &mut egui::Ui, tile: Rect, open: &Open, shows: &Shows) -> (Vec<C
                     marked: "",
                     switch: false,
                     value,
+                    differ: false,
                     default: if auto { Some(value) } else { None },
                     name: if auto { "max (99th percentile)" } else { "max" },
                     doc: "the largest value of the ramp, above which it is white",

@@ -1,13 +1,17 @@
 //! What a program is made of, beside the lines of its source that make it: each node, input,
-//! output and unit at the line whose call makes it, several of one line one under the other, in a
-//! row of its own (its component, its time and errors, what it reads, who reads it, its knobs);
-//! the one selected in full, its knobs, placement and edges changed and observed there. Each
+//! output and unit at the line whose call makes it, several calls of one line one under the other,
+//! in a row of its own (its component, its time and errors, what it reads, who reads it, its
+//! knobs); what one call makes several times (a loop) side by side under their count, more than a
+//! few folded into it with their time and errors; the one selected in full, its knobs, placement and edges changed and observed there. Each
 //! change is the command every other pane gives. What no line of the source makes is listed above
 //! it with its place.
 use std::collections::HashMap;
 
 use egui::{CollapsingHeader, Color32, Id, Label, Pos2, Rect, Response, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder, ViewportId, Vec2};
-use mr_core::structure::{EdgeSpec, End, NodeSpec};
+use mr_core::{
+    KnobDecl,
+    structure::{EdgeSpec, End, NodeSpec},
+};
 
 use super::{type_colour, hint::{self, Under}, inspector, keys::{self, At, On}, knobs, lines};
 use crate::{
@@ -18,7 +22,7 @@ use crate::{
     doc::{EdgeId, Edit, Item, Made},
     editor::{Editor, Open},
     cost::{self, Heat, NodeCost},
-    explain::{self, BUILDING, INFORMATION, Key, OBSERVED, OPEN, Pointed, READERS, READS, ROUNDS, UNCHANGED, WARNING, look},
+    explain::{self, BUILDING, FOLDED, INFORMATION, Key, OBSERVED, OPEN, OPENED, Pointed, READERS, READS, ROUNDS, UNCHANGED, WARNING, look},
     gesture,
     ui::tip::Tip,
     values::number,
@@ -27,12 +31,20 @@ use crate::{
 /// Between the code and what stands beside it, where a line leads from one to the other.
 const GUTTER: f32 = 14.0;
 
+/// More than these made by one call are folded until opened.
+const FEW: usize = 4;
+
+/// The least width of one of several side by side: as many stand in a row as have it.
+const CELL: f32 = 150.0;
+
 /// What is kept of one program's column.
 #[derive(Default)]
 pub(super) struct Beside {
     heat: Heat,
     /// How tall each entry was drawn last, in a row or in full.
     tall: HashMap<(String, bool), f32>,
+    /// The several of one call (named by the first) folded or opened by the user: whether open.
+    opened: HashMap<String, bool>,
     /// An item being named anew, and whether its field was drawn already.
     renaming: Option<(Item, String, bool)>,
     /// Where the open picker or menu was asked for here, and in which window.
@@ -57,6 +69,17 @@ struct Seen<'a> {
     costs: Vec<(String, NodeCost)>,
     /// The size of the entries' words.
     size: f32,
+    /// What is drawn in full ([`whole`]).
+    whole: Option<Made>,
+}
+
+/// How an entry is drawn: with all of it under its row, its place said, as one of several side by
+/// side (in the width it has, on as many rows as that takes).
+#[derive(Clone, Copy, Default)]
+struct How {
+    full: bool,
+    placed: bool,
+    cell: bool,
 }
 
 /// The switch of the measuring of each node's time.
@@ -109,6 +132,20 @@ impl Seen<'_> {
             true => Item::Input(end.node.clone()),
             false => Item::Node(end.node.clone()),
         }
+    }
+
+    /// `by hand`: why, and a click goes to the line that makes `made`.
+    fn by_hand(&self, ui: &mut Ui, made: &Made, why: &str, did: &mut Did) {
+        if self.link(ui, self.words("by hand").color(look(Key::ByHand).words), why).clicked() {
+            did.go = self.open.doc.line_of(made);
+        }
+    }
+
+    /// Whether what is selected is `made`, all of it and, but for edges, nothing else.
+    fn picked(&self, made: &[Made]) -> bool {
+        let mut selected = self.open.selected.iter().filter(|i| !matches!(i, Item::Edge(_)));
+        let count = selected.clone().count();
+        count == made.len() && selected.all(|i| made.iter().any(|m| matches!(m, Made::Item(j) if i == j)))
     }
 
     /// The reasons naming `made`.
@@ -235,6 +272,39 @@ impl Seen<'_> {
         }
     }
 
+    /// Where another file makes `made`.
+    fn place(&self, ui: &mut Ui, made: &Made) {
+        let Some(place) = self.open.doc.place_of(made) else { return };
+        let file = std::path::Path::new(place.file).file_name().map_or(place.file.into(), |f| f.to_string_lossy());
+        self.weak(ui, format!("{file}:{}", place.line)).tip(place.to_string());
+    }
+
+    /// The rows of the knobs every one of `nodes` has: set on one row, a knob is set on each, one
+    /// edit.
+    fn knobs_of_all(&self, ui: &mut Ui, id: Id, nodes: &[&NodeSpec], faults: &[String], did: &mut Did) {
+        let declared: Vec<&[KnobDecl]> = nodes.iter().map(|n| self.editor.library.component(&n.component).map_or(&[][..], |c| &c.knobs)).collect();
+        for d in declared.first().copied().unwrap_or_default() {
+            let theirs: Option<Vec<&KnobDecl>> = declared.iter().map(|of| of.iter().find(|k| k.name == d.name)).collect();
+            let Some(theirs) = theirs else { continue };
+            let value = |(n, d): (&&NodeSpec, &&KnobDecl)| n.knobs.iter().rev().find(|k| k.0 == d.name).map_or(d.default_value(), |k| k.1);
+            let values: Vec<f64> = nodes.iter().zip(&theirs).map(value).collect();
+            let mine = format!("`{}`", d.name);
+            let refused: Vec<String> = faults.iter().filter(|r| r.contains("knob") && r.contains(&mine)).cloned().collect();
+            let differ = values.iter().any(|v| *v != values[0]);
+            let row = knobs::Row {
+                mark: if differ { "≠" } else { "" },
+                differ,
+                marked: "not the same on each: the first one's is shown, and one set is set on all",
+                ..knobs::Row::declared(d.name, values[0], Some(d), &refused)
+            };
+            if let Some(to) = knobs::row(ui, id.with(d.name), &row) {
+                let value = to.value();
+                let each = nodes.iter().map(|n| Edit::SetKnob { id: n.id.clone(), knob: d.name.into(), value });
+                did.commands.push(Command::Edit(Which::Id(self.open.id), Edit::Several(each.collect())));
+            }
+        }
+    }
+
     /// Each knob of a node and its value, in words: bright where it is not at its default.
     fn knobs(&self, ui: &mut Ui, n: &NodeSpec, about: &NodeAbout) {
         let declared = about.component.as_ref().map_or(&[][..], |c| &c.knobs);
@@ -259,6 +329,17 @@ fn whole(selected: &[Item]) -> Option<Item> {
     to.all(|n| n == first).then(|| Item::Node(first.clone()))
 }
 
+/// `add` drawn, on the ground of what is selected where it is `picked`.
+fn ground(ui: &mut Ui, picked: bool, add: impl FnOnce(&mut Ui)) {
+    let under = ui.painter().add(Shape::Noop);
+    let wide = ui.available_width();
+    let drawn = ui.scope(add).response.rect;
+    if picked {
+        let all = Rect::from_min_size(drawn.min, Vec2::new(wide, drawn.height())).expand2(Vec2::new(4.0, 0.0));
+        ui.painter().set(under, Shape::rect_filled(all, 3.0, look(Key::Picked).fill));
+    }
+}
+
 impl Beside {
     /// `item` is to be named anew where it stands.
     pub fn rename(&mut self, item: Item) {
@@ -269,17 +350,16 @@ impl Beside {
     /// What no line of the source makes, as it is now: each with its place.
     pub fn elsewhere(&mut self, editor: &Editor, open: &Open, ui: &mut Ui) -> Did {
         let mut did = Did::default();
-        let all: Vec<Made> = open.doc.stands().into_iter().filter(|m| open.doc.line_of(m).is_none()).collect();
+        let all: Vec<Vec<Made>> = open.doc.together().into_iter().filter(|m| open.doc.line_of(&m[0]).is_none()).collect();
         if all.is_empty() {
             return did;
         }
         let seen = self.seen(editor, open, ui);
-        let whole = whole(&open.selected).map(Made::Item);
         let high = ui.available_height() * 0.35;
-        CollapsingHeader::new(format!("{} made at no line shown here", all.len())).id_salt(("elsewhere", open.id)).default_open(true).show(ui, |ui| {
+        CollapsingHeader::new(format!("{} made at no line shown here", all.iter().map(Vec::len).sum::<usize>())).id_salt(("elsewhere", open.id)).default_open(true).show(ui, |ui| {
             ScrollArea::vertical().max_height(high).auto_shrink([false, true]).show(ui, |ui| {
                 for made in &all {
-                    self.entry(&seen, made, whole.as_ref() == Some(made), true, ui, &mut did);
+                    self.stand(&seen, made, true, ui, &mut did);
                 }
             });
         });
@@ -292,8 +372,7 @@ impl Beside {
     pub fn column(&mut self, editor: &Editor, open: &Open, ui: &mut Ui, top: &dyn Fn(u32) -> Option<f32>, row: f32, from: f32) -> Did {
         let mut did = Did::default();
         let seen = self.seen(editor, open, ui);
-        let whole = whole(&open.selected).map(Made::Item);
-        let mut all: Vec<(u32, Made)> = open.doc.stands().into_iter().filter_map(|m| Some((open.doc.line_of(&m)?, m))).collect();
+        let mut all: Vec<(u32, Vec<Made>)> = open.doc.together().into_iter().filter_map(|m| Some((open.doc.line_of(&m[0])?, m))).collect();
         all.sort_by_key(|a| a.0);
         let (room, clip) = (ui.max_rect(), ui.clip_rect());
         let mut free = f32::NEG_INFINITY;
@@ -301,8 +380,8 @@ impl Beside {
         for (line, made) in &all {
             let Some(beside) = top(*line) else { continue };
             let at = beside.max(free);
-            let full = whole.as_ref() == Some(made);
-            let key = (format!("{made:?}"), full);
+            let full = seen.whole.as_ref().is_some_and(|w| made.contains(w)) || seen.picked(made);
+            let key = (format!("{:?} {}", made[0], made.len()), full);
             let mut high = self.tall.get(&key).copied().unwrap_or(row);
             let place = Rect::from_min_size(Pos2::new(room.left() + GUTTER, at), Vec2::new(room.width() - GUTTER, high));
             if place.y_range().intersects(clip.y_range()) || full {
@@ -311,10 +390,10 @@ impl Beside {
                 let lit = if full { knobs::BRIGHT } else { Color32::from_gray(80) };
                 ui.painter().line_segment(way, Stroke::new(1.0, lit));
                 let under = ui.painter().add(Shape::Noop);
-                let mut child = ui.new_child(UiBuilder::new().id_salt(&key.0).max_rect(Rect::from_min_size(place.min, Vec2::new(place.width(), f32::INFINITY))));
-                self.entry(&seen, made, full, false, &mut child, &mut did);
+                let mut child = ui.new_child(UiBuilder::new().id_salt(format!("{:?}", made[0])).max_rect(Rect::from_min_size(place.min, Vec2::new(place.width(), f32::INFINITY))));
+                self.stand(&seen, made, false, &mut child, &mut did);
                 high = child.min_rect().height().max(row);
-                if full {
+                if full && made.len() == 1 {
                     let all = Rect::from_min_size(place.min, Vec2::new(place.width(), high)).expand2(Vec2::new(4.0, 0.0));
                     ui.painter().set(under, Shape::rect_filled(all, 3.0, look(Key::Picked).fill));
                 }
@@ -329,7 +408,7 @@ impl Beside {
 
     fn seen<'a>(&mut self, editor: &'a Editor, open: &'a Open, ui: &Ui) -> Seen<'a> {
         let (ran, costs) = cost::run(open, &mut self.heat);
-        Seen { editor, open, ran, costs, size: egui::TextStyle::Monospace.resolve(ui.style()).size * 0.95 }
+        Seen { editor, open, ran, costs, size: egui::TextStyle::Monospace.resolve(ui.style()).size * 0.95, whole: whole(&open.selected).map(Made::Item) }
     }
 
     /// A picker or menu asked for opens where the pointer is.
@@ -344,19 +423,120 @@ impl Beside {
         self.asked = ui.input(|i| i.pointer.interact_pos()).map(|p| (ui.ctx().viewport_id(), p));
     }
 
-    /// One thing the source makes: a row, `full` with all of it under that; `placed`: its place
-    /// said.
-    fn entry(&mut self, seen: &Seen, made: &Made, full: bool, placed: bool, ui: &mut Ui, did: &mut Did) {
+    /// What one call makes: its entry, or the several of a loop; `placed`: its place said.
+    fn stand(&mut self, seen: &Seen, made: &[Made], placed: bool, ui: &mut Ui, did: &mut Did) {
+        match made {
+            [one] => self.entry(seen, one, How { full: seen.whole.as_ref() == Some(one), placed, cell: false }, ui, did),
+            _ => self.several(seen, made, placed, ui, did),
+        }
+    }
+
+    /// What one call makes several times: their count, their time summed, what the last frame ran and what is wrong with any
+    /// in a row, all of them selected at a click on the count, their knobs then under it, each set
+    /// on every one; and, opened (as a few are at first), each side by side in the order made, the
+    /// one selected in full under its row of them.
+    fn several(&mut self, seen: &Seen, made: &[Made], placed: bool, ui: &mut Ui, did: &mut Did) {
+        let (g, open, first) = (seen.open.doc.graph(), seen.open, &made[0]);
+        ui.spacing_mut().item_spacing = Vec2::new(7.0, 0.0);
+        let key = format!("{first:?}");
+        let opened = self.opened.get(&key).copied().unwrap_or(made.len() <= FEW);
+        let mut faults: Vec<String> = vec![];
+        for f in made.iter().flat_map(|m| seen.faults(m)) {
+            if !faults.contains(&f) {
+                faults.push(f);
+            }
+        }
+        // Of many alike a few are read, each standing at its own.
+        if let Some(more) = faults.len().checked_sub(FEW).filter(|n| *n > 0) {
+            faults.truncate(FEW);
+            faults.push(format!("and {more} more"));
+        }
+        let nodes: Vec<&NodeSpec> = made.iter().filter_map(|m| if let Made::Item(Item::Node(id)) = m { g.nodes.iter().find(|n| n.id == *id) } else { None }).collect();
+        let all = seen.picked(made);
+        ground(ui, all, |ui| {
+            ui.horizontal(|ui| {
+                if placed {
+                    seen.place(ui, first);
+                }
+                if !faults.is_empty() {
+                    ui.add(Label::new(seen.words(WARNING).color(look(Key::Fault).words))).tip(faults.join("\n"));
+                }
+                let (arrow, does) = if opened { (OPENED, "fold them") } else { (FOLDED, "open them side by side") };
+                if seen.link(ui, seen.words(arrow).color(look(Key::Several).words), does).clicked() {
+                    self.opened.insert(key, !opened);
+                }
+                let count = seen.words(format!("{} ×", made.len())).color(look(Key::Several).words).strong();
+                if seen.link(ui, count, "one call makes these: a click selects them all, a knob then set on each").clicked() {
+                    let items = made.iter().filter_map(|m| if let Made::Item(i) = m { Some(i.clone()) } else { None }).collect();
+                    did.commands.push(Command::Pick { items, add: false });
+                }
+                if let Some(n) = nodes.first() {
+                    let one = nodes.iter().all(|m| m.component == n.component);
+                    seen.weak(ui, if one { n.component.as_str() } else { "several components" });
+                }
+                if let Some(why) = open.doc.by_hand(first) {
+                    seen.by_hand(ui, first, &why, did);
+                }
+                let ids: Vec<&String> = made.iter().filter_map(|m| if let Made::Item(Item::Node(id) | Item::Input(id) | Item::Output(id)) = m { Some(id) } else { None }).collect();
+                let cost = NodeCost::sum(ids.iter().filter_map(|id| seen.costs.iter().find(|c| c.0 == **id)).map(|c| c.1));
+                // Being built, as any of them is; what the last frame ran, as it is of all.
+                let ran: Vec<_> = ids.iter().map(|id| seen.ran(id)).collect();
+                let marks = ran.iter().flatten().fold(vec![], |mut out: Vec<&(Key, String)>, m| {
+                    if m.0 != Key::Cost && !out.contains(&m) && (m.0 == Key::Building || ran.iter().all(|r| r.contains(m))) {
+                        out.push(m);
+                    }
+                    out
+                });
+                let cost = cost.map(|c| (Key::Cost, c.said()));
+                for (mark, w) in cost.iter().chain(marks) {
+                    ui.add(Label::new(seen.words(w).color(look(*mark).words)).extend());
+                }
+            });
+            if all {
+                let id = ui.id().with(("several", format!("{first:?}")));
+                ui.indent(id, |ui| {
+                    inspector::said(ui, &faults);
+                    seen.knobs_of_all(ui, id, &nodes, &faults, did);
+                });
+            }
+        });
+        let whole = seen.whole.as_ref().filter(|w| made.contains(w));
+        if !opened {
+            // One of them led to stands under them.
+            if let Some(one) = whole {
+                ground(ui, true, |ui| self.entry(seen, one, How { full: true, ..How::default() }, ui, did));
+            }
+            return;
+        }
+        let per = ((ui.available_width() / CELL) as usize).clamp(1, made.len());
+        let wide = ui.available_width() / per as f32;
+        for row in made.chunks(per) {
+            let from = ui.cursor().min;
+            let mut high: f32 = 0.0;
+            for (k, one) in row.iter().enumerate() {
+                let place = Rect::from_min_size(from + Vec2::new(k as f32 * wide, 0.0), Vec2::new(wide - 10.0, f32::INFINITY));
+                let mut cell = ui.new_child(UiBuilder::new().id_salt(format!("{one:?}")).max_rect(place));
+                cell.set_clip_rect(ui.clip_rect().intersect(place.expand2(Vec2::new(4.0, 0.0))));
+                ground(&mut cell, whole == Some(one), |ui| self.entry(seen, one, How { cell: true, ..How::default() }, ui, did));
+                high = high.max(cell.min_rect().height());
+            }
+            ui.advance_cursor_after_rect(Rect::from_min_size(from, Vec2::new(ui.available_width(), high)));
+            if let Some(one) = whole.filter(|w| row.contains(w)) {
+                ground(ui, true, |ui| self.body(seen, one, ui, did));
+            }
+        }
+    }
+
+    /// One thing the source makes: a row, and all of it, as `how` says.
+    fn entry(&mut self, seen: &Seen, made: &Made, How { full, placed, cell }: How, ui: &mut Ui, did: &mut Did) {
         let (g, doc) = (seen.open.doc.graph(), &seen.open.doc);
         let by_hand = doc.by_hand(made);
         let by_hand = by_hand.as_deref();
         let faults = seen.faults(made);
         ui.spacing_mut().item_spacing = Vec2::new(7.0, 0.0);
-        let id = ui.id().with(("entry", format!("{made:?}")));
-        let head = ui.horizontal(|ui| {
-            if placed && let Some(place) = doc.place_of(made) {
-                let file = std::path::Path::new(place.file).file_name().map_or(place.file.into(), |f| f.to_string_lossy());
-                seen.weak(ui, format!("{file}:{}", place.line)).tip(place.to_string());
+        let row = |ui: &mut Ui| {
+            if placed {
+                seen.place(ui, made);
             }
             if !faults.is_empty() {
                 ui.add(Label::new(seen.words(WARNING).color(look(Key::Fault).words))).tip(faults.join("\n"));
@@ -392,8 +572,9 @@ impl Beside {
                     seen.pick(ui, seen.words(format!("= {on} {OPEN}")), Choice::UnitDevices { name: name.clone() }, by_hand, did);
                 }
             }
-            if let Some(why) = by_hand {
-                ui.add(Label::new(seen.words("by hand").color(look(Key::ByHand).words)).extend()).tip(why);
+            // Of several side by side it is said once, over them.
+            if let Some(why) = by_hand.filter(|_| !cell) {
+                seen.by_hand(ui, made, why, did);
             }
             if let Made::Item(Item::Node(id) | Item::Input(id) | Item::Output(id)) = made {
                 seen.ran(id).into_iter().for_each(|(mark, w)| _ = ui.add(Label::new(seen.words(w).color(look(mark).words)).extend()));
@@ -402,6 +583,9 @@ impl Beside {
                 return;
             }
             let Made::Item(item) = made else { return };
+            if cell {
+                ui.end_row();
+            }
             for (mark, joined) in [READS, READERS].iter().zip(seen.joined(item)) {
                 if !joined.is_empty() {
                     seen.weak(ui, *mark);
@@ -412,12 +596,16 @@ impl Beside {
                 }
             }
             if let Item::Node(id) = item && let Some(n) = node(id) {
+                if cell {
+                    ui.end_row();
+                }
                 seen.placed(ui, n, false, by_hand, did);
                 seen.knobs(ui, n, &seen.editor.library.node(g, n));
             }
-        });
-        if let (true, Made::Item(item)) = (full, made) {
-            ui.indent(id, |ui| self.full(seen, item, id, faults, by_hand, ui, did));
+        };
+        let head = if cell { ui.horizontal_wrapped(row) } else { ui.horizontal(row) };
+        if full {
+            self.body(seen, made, ui, did);
         }
         if let Made::Item(item) = made && ui.rect_contains_pointer(head.response.rect) {
             super::explain::point(ui, Some(Pointed::Item(item.clone())));
@@ -425,6 +613,14 @@ impl Beside {
                 hint::mark(ui, On::Lines, Under::at(&[At::Name], name));
             }
         }
+    }
+
+    /// All of `made` under its row.
+    fn body(&self, seen: &Seen, made: &Made, ui: &mut Ui, did: &mut Did) {
+        let Made::Item(item) = made else { return };
+        let id = ui.id().with(("entry", format!("{made:?}")));
+        let by_hand = seen.open.doc.by_hand(made);
+        ui.indent(id, |ui| self.full(seen, item, id, seen.faults(made), by_hand.as_deref(), ui, did));
     }
 
     /// An item's name, a click selecting it, its menu at the other button; or the field it is

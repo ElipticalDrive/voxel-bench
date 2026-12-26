@@ -31,6 +31,8 @@ pub struct Row<'a> {
     pub marked: &'a str,
     pub switch: bool,
     pub value: f64,
+    /// Of several whose values differ, `value` the first's: that one taken sets it on them all.
+    pub differ: bool,
     /// `None`: none is declared.
     pub default: Option<f64>,
     pub name: &'a str,
@@ -61,6 +63,7 @@ impl<'a> Row<'a> {
             marked: "",
             switch: false,
             value,
+            differ: false,
             default: decl.map(|d| d.default_value()),
             name,
             doc: decl.map_or("", |d| d.doc),
@@ -195,7 +198,7 @@ pub fn row(ui: &mut Ui, id: Id, row: &Row) -> Option<Set> {
 pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
     let font = FontId::proportional(BODY * scale);
     let painter = ui.painter_at(rect);
-    let changed = row.default.is_none_or(|d| d != row.value);
+    let changed = row.differ || row.default.is_none_or(|d| d != row.value);
     let colour = match () {
         _ if !row.refused.is_empty() => look(Key::RowRefused).words,
         _ if changed => look(Key::KnobChanged).words,
@@ -272,7 +275,9 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
             match t.text.trim().parse::<f64>() {
                 _ if cancelled => done = true,
                 Ok(v) if !v.is_nan() => {
-                    set = (v != row.value).then_some(Set::To(v));
+                    // The value shown says something only where it is taken for several.
+                    let taken = row.differ && ui.input(|i| keys::TAKE.pressed(i));
+                    set = (v != row.value || taken).then_some(Set::To(v));
                     done = true;
                 }
                 _ => t.bad = Some(format!("`{}` is not a number", t.text.trim())),
@@ -315,7 +320,7 @@ pub fn at(ui: &mut Ui, rect: Rect, id: Id, row: &Row, scale: f32) -> Did {
                 painter.add(egui::Shape::convex_polygon(down, DIM, Stroke::NONE));
                 egui::Popup::menu(&r).show(|ui| {
                     for m in row.modes {
-                        if ui.selectable_label(m.value == row.value, m.name).clicked() && m.value != row.value {
+                        if ui.selectable_label(m.value == row.value, m.name).clicked() && (m.value != row.value || row.differ) {
                             set = Some(Set::To(m.value));
                         }
                     }

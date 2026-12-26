@@ -774,6 +774,8 @@ pub struct Code {
     pub(crate) live: Option<String>,
     /// What the last edit of the structure could not write into the text, at which line.
     pub said: Option<String>,
+    /// The line of the text where that is written, to go to.
+    pub said_at: Option<u32>,
 }
 
 impl Code {
@@ -797,6 +799,11 @@ impl Code {
         let start = self.text.split_inclusive('\n').take(line.saturating_sub(1) as usize).map(str::len).sum();
         let at = self.moved[was.moved.len()..].iter().rev().fold(start, |at, s| s.before(at));
         was.text[..at].matches('\n').count() as u32 + 1
+    }
+
+    /// The line of its text the byte `at` is in.
+    fn line_at(&self, at: usize) -> u32 {
+        self.text[..at].matches('\n').count() as u32 + 1
     }
 
     /// Where `place`, recorded by the structure built from it, is in its text now, if its
@@ -1065,7 +1072,7 @@ impl Document {
             (Some(place), None) => return self.of_source(place.file).then_some(place.line),
             (None, _) => code.added.iter().find(|a| a.0 == *made)?.1,
         };
-        Some(code.text[..at].matches('\n').count() as u32 + 1)
+        Some(code.line_at(at))
     }
 
     /// Why what `made` is cannot be changed beside its line, so that its source is edited by hand:
@@ -1085,7 +1092,7 @@ impl Document {
         let units = g.topology.units.iter().map(|u| u.places.made);
         let there = nodes.chain(edges).chain(outputs).chain(units).filter(|p| *p == Some(place)).count();
         let name = self.hosted().map_or(place.file.to_string(), |f| f.display().to_string());
-        (there > 1).then(|| format!("{name}:{}: one call there makes several (a loop): edited in the source", place.line))
+        (there > 1).then(|| format!("{name}:{}: one call there makes several (a loop): how many and what each is, is edited in the source", place.line))
     }
 
     /// What its source makes, but for its edges: units, inputs, nodes and outputs.
@@ -1096,6 +1103,20 @@ impl Document {
         let nodes = g.nodes.iter().map(|n| Item::Node(n.id.clone()));
         let outputs = g.outputs.iter().map(|o| Item::Output(o.0.clone()));
         units.chain(inputs.chain(nodes).chain(outputs).map(Made::Item)).collect()
+    }
+
+    /// What its source makes ([`Document::stands`]), what one call of it made together, in the
+    /// order made: one thing, or the several of a loop.
+    pub fn together(&self) -> Vec<Vec<Made>> {
+        let mut all: Vec<(Option<Place>, Vec<Made>)> = vec![];
+        for made in self.stands() {
+            let at = self.place_of(&made);
+            match all.iter_mut().find(|g| at.is_some() && g.0 == at) {
+                Some(g) => g.1.push(made),
+                None => all.push((at, vec![made])),
+            }
+        }
+        all.into_iter().map(|g| g.1).collect()
     }
 
     /// The items its source made at `line` of its text: nodes, inputs, outputs and edges.
@@ -1114,7 +1135,8 @@ impl Document {
     }
 
     /// Of `reasons` those at a line of its source, by line: a build's diagnostic at its own, one
-    /// naming a node, an edge or a unit at the line that made it.
+    /// naming a node, an edge or a unit at the line that made it; what is said alike of several
+    /// made there, once.
     pub fn diagnosed(&self, reasons: &[mr_core::Invalid]) -> Vec<(u32, String)> {
         use crate::describe::{Place as Named, places};
         let made = |p: Named| match p {
@@ -1128,7 +1150,13 @@ impl Document {
             all.dedup();
             all
         };
-        reasons.iter().flat_map(|r| lines(&r.at).into_iter().map(|l| (l, r.reason.clone()))).collect()
+        let mut all = vec![];
+        for said in reasons.iter().flat_map(|r| lines(&r.at).into_iter().map(|l| (l, r.reason.clone()))) {
+            if !all.contains(&said) {
+                all.push(said);
+            }
+        }
+        all
     }
 
     /// The text of the lines of its source that made `items`, as copied (of a shipped program
@@ -1299,8 +1327,9 @@ impl Document {
     /// line.
     fn edit_source(&self, file: &Path, edit: &Edit) -> Result<Code, String> {
         let mut code = self.code.clone().ok_or("a program run by its host without its source")?;
-        code.said = None;
+        (code.said, code.said_at) = (None, None);
         let mut cut = vec![];
+        let mut unwritten = vec![];
         // The content the whole edit leaves.
         let mut after = self.content.clone();
         let all = flat(&mut after, edit).map_err(|(id, why)| {
@@ -1342,9 +1371,22 @@ impl Document {
                     code.spliced(text, made);
                     code.live = live.then(|| code.text.clone());
                 }
-                Err(why) => code.said = Some(format!("knob {knob} of node {id} is set live, not written into the source: {why}")),
+                Err(why) => unwritten.push((id, knob, why)),
             }
         }
+        let set = |of: String, knob: &str, why: &str| format!("knob {knob} of {of} is set live, not written into the source: {why}");
+        code.said = match &unwritten[..] {
+            [] => None,
+            // Of several alike, once.
+            [(first, knob, why), .., (last, ..)] if unwritten.iter().all(|u| (u.1, &u.2) == (*knob, why)) => {
+                Some(set(format!("{} nodes ({first} to {last})", unwritten.len()), knob, why))
+            }
+            all => Some(all.iter().map(|(id, knob, why)| set(format!("node {id}"), knob, why)).collect::<Vec<_>>().join("; ")),
+        };
+        code.said_at = unwritten.first().and_then(|(id, knob, _)| {
+            let places = &self.content.graph.nodes.iter().find(|n| n.id == **id)?.places;
+            Some(code.line_at(code.here(places.said(Call::Knob, knob).or(places.made)?, file)?))
+        });
         Ok(code)
     }
 

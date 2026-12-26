@@ -53,13 +53,15 @@ impl Text {
     fn source(&mut self, editor: &mut Editor, id: u64, ui: &mut egui::Ui) {
         let Some(open) = editor.graphs.iter().find(|o| o.id == id) else { return };
         let Some(code) = open.doc.code() else { return };
+        // Asked for in the frame before: the click asking takes the focus from the text in its own.
+        let went = self.go.take();
         // Follows the document where its text changed but by what was typed here (which waits
         // while an own copy to take it is made).
         if code.text != self.code_from && !editor.copying(id) {
             self.code.clone_from(&code.text);
             self.code_from.clone_from(&code.text);
         }
-        let (shipped, changed, said) = (code.shipped, code.changed.is_some(), code.said.clone());
+        let (shipped, changed, said) = (code.shipped, code.changed.is_some(), code.said.clone().map(|s| (s, code.said_at)));
         let running = open.running();
         let failed = open.session.failure().map(|f| mr_core::Invalid::new(f.at.clone(), format!("failed: {}", f.reason)));
         let reasons: Vec<mr_core::Invalid> = open.session.reasons().iter().cloned().chain(failed).collect();
@@ -107,8 +109,11 @@ impl Text {
                 }
             });
         }
-        if let Some(said) = &said {
-            ui.label(RichText::new(said).color(super::ORANGE));
+        if let Some((said, at)) = &said {
+            let r = ui.add(egui::Label::new(RichText::new(said).color(super::ORANGE)).wrap().sense(egui::Sense::click()));
+            if let Some(line) = at && r.tip("puts the caret there").clicked() {
+                self.go = Some(*line);
+            }
         }
         for (line, said) in &diagnosed {
             let r = ui.add(egui::Label::new(RichText::new(format!("line {line}: {said}")).color(RED)).wrap().sense(egui::Sense::click()));
@@ -124,7 +129,6 @@ impl Text {
             self.done(did, editor);
         }
         let field = ui.id().with(("source", id));
-        let went = self.go.take();
         if let Some(line) = went {
             let at: usize = self.code.split_inclusive('\n').take(line.saturating_sub(1) as usize).map(|l| l.chars().count()).sum();
             let mut state = TextEdit::load_state(ui.ctx(), field).unwrap_or_default();

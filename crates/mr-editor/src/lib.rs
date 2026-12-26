@@ -21,6 +21,8 @@ macro_rules! glyph {
     (unchanged) => { "◌ unchanged" };
     (reads) => { "⬅" };
     (readers) => { "➡" };
+    (folded) => { "⏵" };
+    (opened) => { "▼" };
 }
 
 pub mod boundary;

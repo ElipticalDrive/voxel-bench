@@ -40,11 +40,12 @@ pub enum Key {
     Building,
     Rounds,
     Unchanged,
+    Several,
 }
 
 impl Key {
     /// How many marks there are: every key's row is [`MARKS`]`[key as usize]`.
-    pub const COUNT: usize = Key::Unchanged as usize + 1;
+    pub const COUNT: usize = Key::Several as usize + 1;
 }
 
 /// How a mark is drawn: the one place its colours live, read by what draws it and by the legend
@@ -87,8 +88,11 @@ pub(crate) const READERS: &str = glyph!(readers);
 pub(crate) const UNCHANGED: &str = glyph!(unchanged);
 pub(crate) const ROUNDS: &str = glyph!(rounds);
 pub(crate) const BUILDING: &str = glyph!(building);
+/// Before how many one call of the source makes, where they are folded and where they stand.
+pub(crate) const FOLDED: &str = glyph!(folded);
+pub(crate) const OPENED: &str = glyph!(opened);
 /// Every glyph and text above, as the scan of the drawing's sources knows them.
-pub const GLYPHS: &[&str] = &[WARNING, INFORMATION, OBSERVED, OPEN, READS, READERS, UNCHANGED, ROUNDS, BUILDING];
+pub const GLYPHS: &[&str] = &[WARNING, INFORMATION, OBSERVED, OPEN, READS, READERS, UNCHANGED, ROUNDS, BUILDING, FOLDED, OPENED];
 
 const fn words(words: Color32) -> Look {
     Look { words, fill: Color32::TRANSPARENT }
@@ -104,7 +108,7 @@ pub static MARKS: &[Mark] = &[
     Mark { key: Key::Apart, mark: concat!("a grey `", glyph!(information), "` before a name"), means: "two of its inputs are expected to be of the same data, and nothing guarantees it (hover: what each is of; selected, it stands under it): it works on what it is given", sample: INFORMATION, look: words(Color32::from_gray(150)) },
     Mark { key: Key::Unknown, mark: "a component in red", means: "the library has none of that name", sample: "component", look: words(RED) },
     Mark { key: Key::Wrong, mark: "an edge's other end in red, red words after it", means: "a reason names the edge", sample: "node.port", look: words(RED) },
-    Mark { key: Key::ByHand, mark: "`by hand`", means: "it is changed in the source's text alone (hover: why)", sample: "by hand", look: words(DIM) },
+    Mark { key: Key::ByHand, mark: "`by hand`", means: "it is changed in the source's text alone (hover: why; a click goes to the line)", sample: "by hand", look: words(DIM) },
     Mark { key: Key::Choose, mark: concat!("`", glyph!(open), "`"), means: "what stands before it is chosen: a click lists the others", sample: OPEN, look: words(BRIGHT) },
     Mark { key: Key::Reads, mark: concat!("`", glyph!(reads), "`"), means: "what it reads follows: a click goes to the line making that", sample: READS, look: words(DIM) },
     Mark { key: Key::Readers, mark: concat!("`", glyph!(readers), "`"), means: "who reads it follows: a click goes to the line making that", sample: READERS, look: words(DIM) },
@@ -117,6 +121,7 @@ pub static MARKS: &[Mark] = &[
     Mark { key: Key::Building, mark: concat!("`", glyph!(building), "` in green"), means: "code of it is being built", sample: BUILDING, look: words(GREEN) },
     Mark { key: Key::Rounds, mark: concat!("`", glyph!(rounds), " ×K` in orange"), means: "the last frame ran it K rounds", sample: concat!(glyph!(rounds), " ×3"), look: words(ORANGE) },
     Mark { key: Key::Unchanged, mark: concat!("`", glyph!(unchanged), "` in grey"), means: "the last frame ran nothing of it", sample: UNCHANGED, look: words(Color32::from_gray(150)) },
+    Mark { key: Key::Several, mark: concat!("`", glyph!(folded), " N ×`, `", glyph!(opened), " N ×`"), means: "one call of the source makes these N (a loop): a click on the arrow opens or folds them, one on the count selects them all, a knob then set on each", sample: concat!(glyph!(folded), " 50 ×"), look: words(BRIGHT) },
 ];
 
 /// How an edge came out, in a word; none where its timing says it.

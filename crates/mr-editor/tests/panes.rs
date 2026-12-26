@@ -328,6 +328,10 @@ fn the_heat_map_shows_each_nodes_share_of_the_frames_measured_time() {
     assert_eq!((cost("d").took, cost("d").share, cost("d").unmeasured), (Duration::ZERO, 0.0, 1), "not measured");
     assert_eq!(cost("d").said(), "not measured (1 on a device)");
     assert_eq!(cost("h").said(), "40.00 ms · 87 %");
+    // Several of one call: together.
+    let both = cost::NodeCost::sum([cost("h"), cost("l"), cost("d")].into_iter()).unwrap();
+    assert_eq!((both.took, both.unmeasured), (Duration::from_millis(41), 1));
+    assert!((both.share - 41.0 / 46.0).abs() < 1e-5 && cost::NodeCost::sum(std::iter::empty()).is_none());
     let shares: f32 = costs.iter().map(|c| c.1.share).sum();
     let took: Duration = costs.iter().map(|c| c.1.took).sum();
     assert!((shares - 1.0).abs() < 1e-5 && took == Duration::from_millis(46), "{costs:?}");

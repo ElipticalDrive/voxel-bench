@@ -1103,7 +1103,10 @@ fn every_mark_is_painted_as_its_row_says() {
     let twice = "        for name in [\"one\", \"two\"] {\n            s.add(PinholeCamera).named(name).read(\"view\", view);\n        }\n";
     let mut h = Hand::changed("spine", |text| text.replacen("        s.output(", &format!("{twice}        s.output("), 1), LINES);
     h.settle();
-    check(&h, "a node made in a loop", &[Mark::ByHand], row(&h, "one"));
+    // Said once over both: the rows from their count down to the first of them.
+    let over = h.row_box(&node("one"));
+    let over = Rect::from_min_max(pos2(over.min.x, over.min.y - over.height() * 1.5), over.max);
+    check(&h, "what a loop makes", &[Mark::ByHand, Mark::Several], over);
     // A value typed into a knob's row that is no number: clicked, typed and taken, as a user does.
     let prim = prim_id();
     let mut h = Hand::changed("spine", keyed, LINES);
@@ -1259,7 +1262,7 @@ fn a_knob_with_a_declared_range_offers_a_slider_over_it() {
     let bare = knobs.iter().find(|k| k.range.is_none()).expect("a knob declaring no range").name;
     // The explaining sentences.
     let said = |decl| {
-        let row = mr_editor::ui::knobs::Row { mark: "", marked: "", switch: false, value: knob.default_value(), default: Some(knob.default_value()), name: knob.name, doc: knob.doc, modes: knob.modes, decl, refused: &[] };
+        let row = mr_editor::ui::knobs::Row { mark: "", marked: "", switch: false, value: knob.default_value(), differ: false, default: Some(knob.default_value()), name: knob.name, doc: knob.doc, modes: knob.modes, decl, refused: &[] };
         mr_editor::explain::row(&row)
     };
     assert!(said(Some(&knob)).contains(&mr_editor::explain::range_said((low, high))), "{:?}", said(Some(&knob)));
@@ -1316,7 +1319,7 @@ fn a_slider_walks_a_logarithmic_range_in_ratio() {
     assert_eq!(slid(&even, 0.5), Some(50.5));
     assert_eq!([0.0, 0.5, 0.6, 1.0].map(|p| slid(&whole, p)), [1.0, 8.0, 12.0, 64.0].map(Some));
     assert_eq!([0.5, 1000.0, -3.0].map(|v| slider_place(&log, v)), [0.0, 1.0, 0.0]);
-    let row = mr_editor::ui::knobs::Row { mark: "", marked: "", switch: false, value: 4.4, default: Some(4.0), name: "size", doc: "", modes: &[], decl: Some(&whole), refused: &[] };
+    let row = mr_editor::ui::knobs::Row { mark: "", marked: "", switch: false, value: 4.4, differ: false, default: Some(4.0), name: "size", doc: "", modes: &[], decl: Some(&whole), refused: &[] };
     let said = mr_editor::explain::row(&row);
     assert!(said.iter().any(|s| s.contains("geometric mean")) && said.iter().any(|s| s.contains("steps of 1") && s.contains("here 4.")), "{said:?}");
     assert!((slider_place(&log, 10.0) - 0.5).abs() < 1e-12);

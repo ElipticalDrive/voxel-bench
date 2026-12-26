@@ -839,8 +839,8 @@ fn a_sources_program_shows_the_chain_or_says_it_does_not() {
 
 /// Beside each line that makes a node stand its component, swapped at a click, its knobs, its time
 /// and errors, what it reads and who reads it, each a way to the line of that; an edge is observed
-/// there. Nodes of one line are all listed; one made in a loop or in another file shows its place
-/// and is not changed there.
+/// there. What a loop makes stands side by side at its line; it, and what another file makes, shows
+/// its place and is not changed there.
 #[test]
 fn beside_each_line_stands_what_it_makes() {
     let extra = common::shared("extra-", "use mr_core::structure::{Input, Structure};\nuse mr_parts::parts::PinholeCamera;\n\n/// Another camera.\npub fn extra(s: &Structure, view: Input) {\n    s.add(PinholeCamera).named(\"far\").read(\"view\", view);\n}\n");
@@ -866,9 +866,9 @@ fn beside_each_line_stands_what_it_makes() {
             assert!(h.band(at).contains(stands.center().y), "{words} at {stands:?}, not in {:?} of line {at}", h.band(at));
         }
     }
-    // Both of the loop's under each other from its line on, the third with its place.
+    // Both of the loop's side by side at its line, the third with its place.
     let made = lines("named(name)");
-    assert!(h.beside(made, "one").bottom() <= h.beside(made, "two").top() + 1.0);
+    assert!(h.beside(made, "one").right() < h.beside(made, "two").left());
     assert!(h.texts.iter().any(|t| t.0.starts_with("extra-") && t.0.ends_with(".rs:6")), "{:?}", h.texts);
     let hand = h.app.editor.shown().unwrap().doc.by_hand(&Made::Item(Item::Node("two".into())));
     assert!(hand.unwrap().contains(&format!(":{made}: one call there makes several")));
@@ -969,4 +969,191 @@ fn a_fault_stands_at_the_line_of_what_it_names() {
     let doc = &h.app.editor.shown().unwrap().doc;
     assert_eq!((doc.line_of(&store), doc.made_on(made + 1)), (Some(made + 1), vec![Item::Node("store".into())]));
     assert!(h.band(made + 1).contains(h.beside(made + 1, "⚠").center().y));
+}
+
+/// The spine's source, its image darkened by `count` vignettes one after another, each made by the
+/// one call of a loop; `more` said of each in the loop.
+fn darkened(count: usize, more: &str) -> impl Fn(String) -> String {
+    let looped = format!("        let mut last = shade.colour;\n        for k in 0..{count} {{\n            let dark = s.add(Vignette).named(&format!(\"dark_{{k}}\"));\n            dark.colour(last);\n            {more}\n            last = dark.colour;\n        }}\n");
+    move |text| {
+        let text = text.replacen("Primary}", "Primary, Vignette}", 1);
+        text.replacen("        s.output(shade.colour)", &format!("{looped}        s.output(last)"), 1)
+    }
+}
+
+/// A program of [`darkened`] in a file of the test's own, in a window wide enough, and the line of
+/// its call.
+fn looped(count: usize, more: &str) -> (Hand, u32) {
+    let mut h = Hand::own_changed("spine", darkened(count, more), "collapse left on\ncollapse right on\ncollapse bottom on");
+    h.size = egui::vec2(2000.0, 900.0);
+    h.settle();
+    let made = line(&h.app.editor.shown().unwrap().doc.text(), "s.add(Vignette)");
+    (h, made)
+}
+
+/// The knob `strength` of each vignette, in the order made.
+fn strengths(h: &Hand) -> Vec<Option<f64>> {
+    let g = h.graph();
+    let dark = g.nodes.iter().filter(|n| n.component == "vignette");
+    dark.map(|n| knob(&g, &n.id, "strength")).collect()
+}
+
+/// Types `value` into the row of the knob `strength` standing at or below line `made`.
+fn strengthen(h: &mut Hand, made: u32, value: &str) {
+    let name = h.beside(made, "strength");
+    h.click(egui::pos2(name.min.x - 100.0, name.center().y));
+    h.ctrl(egui::Key::A);
+    h.write(value);
+    h.key(egui::Key::Enter);
+    h.settle();
+}
+
+/// The milliseconds the words of a time beside a line say.
+fn ms(words: &str) -> Option<f64> {
+    words.split_once(" ms · ").filter(|w| w.1.ends_with('%'))?.0.parse().ok()
+}
+
+/// What the call of a loop makes stands side by side at its line, in the order made, each with its
+/// knobs and time: a knob set on one is that one's, set on all of them (the count clicked) all's,
+/// each set live, the source kept and the line where it is written said.
+#[test]
+fn what_a_loop_makes_stands_side_by_side_at_its_line() {
+    let (mut h, made) = looped(3, "dark.view(view);");
+    let open = h.app.editor.shown().unwrap();
+    let was = (open.doc.text(), open.session.counts().0);
+    let cells: Vec<egui::Rect> = (0..3).map(|k| h.beside(made, &format!("dark_{k}"))).collect();
+    assert!(h.band(made).contains(h.beside(made, "3 ×").center().y));
+    for two in cells.windows(2) {
+        assert!((two[0].center().y - two[1].center().y).abs() < 1.0 && two[0].right() < two[1].left(), "{cells:?}");
+    }
+    let knobs = h.texts.iter().filter(|t| t.0.starts_with("strength ") && cells.iter().any(|c| t.1.left() >= c.left())).count();
+    assert_eq!(knobs, 3);
+
+    // One of them selected: its knob is its own.
+    h.click(cells[1].center());
+    assert_eq!(h.selected(), [Item::Node("dark_1".into())]);
+    strengthen(&mut h, made, "0.25");
+    assert_eq!(strengths(&h), [None, Some(0.25), None]);
+    // All of them, by the count: where they differ the row says so; set, it is every one's.
+    h.click(h.beside(made, "3 ×").center());
+    assert_eq!(h.selected(), [0, 1, 2].map(|k| Item::Node(format!("dark_{k}"))));
+    h.beside(made, "≠");
+    strengthen(&mut h, made, "0.5");
+    assert_eq!(strengths(&h), [Some(0.5); 3]);
+    assert!(!h.texts.iter().any(|t| t.0 == "≠"));
+    // Live, no program made for it; the source says nothing of it: which line would, said.
+    let open = h.app.editor.shown().unwrap();
+    assert_eq!((open.doc.text(), open.session.counts().0), was);
+    let said = open.doc.code().unwrap().said.clone().expect("not written");
+    assert!(said.contains("strength of 3 nodes (dark_0 to dark_2)") && said.contains(&format!("line {made}: ")), "{said}");
+    // A click on it leads there, and so does the mark of what is edited by hand.
+    for words in [said.as_str(), "by hand"] {
+        h.run("pick node cam");
+        h.click(h.find(words).center());
+        assert_eq!(h.app.editor.refused, None);
+        let field = h.ctx.memory(|m| m.focused()).unwrap_or_else(|| panic!("no caret after a click on {words}"));
+        let at = egui::TextEdit::load_state(&h.ctx, field).unwrap().cursor.char_range().unwrap().primary.index.0;
+        let text = h.app.editor.shown().unwrap().doc.text();
+        assert_eq!(text.chars().take(at).filter(|c| *c == '\n').count() as u32 + 1, made, "{words}");
+    }
+    // One step of the history.
+    h.run("undo");
+    assert_eq!(strengths(&h), [None, Some(0.25), None]);
+}
+
+/// The count of a loop changed in the source, saved: what it makes now stands there, the editor and
+/// the knobs set live kept. More than a few are one group: their count, their time summed, a knob
+/// set on it all's, opened and folded by a click.
+#[test]
+fn many_made_by_one_line_are_a_group_opened_by_a_click() {
+    let (mut h, made) = looped(3, "dark.view(view);");
+    h.click(h.beside(made, "dark_1").center());
+    strengthen(&mut h, made, "0.25");
+    let text = h.app.editor.shown().unwrap().doc.text();
+    h.app.editor.push(Command::Code(Which::Shown, Typing::Text(text.replacen("0..3", "0..50", 1))));
+    h.app.editor.push(Command::Save);
+    while h.graph().nodes.len() < 50 {
+        h.frame(vec![]);
+    }
+    h.settle();
+    let mut kept = vec![None; 50];
+    kept[1] = Some(0.25);
+    assert_eq!(strengths(&h), kept);
+
+    // Folded, but for the one selected.
+    h.run("pick node cam");
+    h.settle();
+    let head = h.beside(made, "50 ×");
+    assert!(h.band(made).contains(head.center().y));
+    assert_eq!(cells(&h), [""; 0]);
+    h.run("pick node dark_30");
+    h.settle();
+    strengthen(&mut h, made, "0.75");
+    kept[30] = Some(0.75);
+    assert_eq!(strengths(&h), kept);
+    h.click(h.beside(made, "50 ×").center());
+    strengthen(&mut h, made, "0.125");
+    assert_eq!(strengths(&h), [Some(0.125); 50]);
+
+    // Nothing changing, no frame runs any of them.
+    let t = Instant::now();
+    while !h.texts.iter().any(|t| t.0 == "◌ unchanged" && (t.1.center().y - h.beside(made, "50 ×").center().y).abs() < 2.0) {
+        assert!(t.elapsed() < Duration::from_secs(60), "not said unchanged: {:?}", h.texts);
+        h.frame(vec![]);
+    }
+    // Their time together, while the first of them is changed at each frame.
+    h.press("🔥 cost");
+    let time = |h: &Hand| {
+        let at = h.beside(made, "50 ×").center().y;
+        h.texts.iter().filter(|t| (t.1.center().y - at).abs() < 2.0).find_map(|t| ms(&t.0))
+    };
+    let t = Instant::now();
+    while time(&h).is_none() {
+        assert!(t.elapsed() < Duration::from_secs(120), "no time beside: {:?}", h.texts);
+        let value = Some(if strengths(&h)[0] == Some(0.125) { 0.25 } else { 0.125 });
+        h.app.editor.push(Command::Edit(Which::Shown, Edit::SetKnob { id: "dark_0".into(), knob: "strength".into(), value }));
+        h.frame(vec![]);
+    }
+
+    // Opened: every one of them in the order made, rows of them under each other; folded again.
+    h.click(h.beside(made, "⏵").center());
+    h.size.y = 6000.0;
+    h.frames(4);
+    assert_eq!(cells(&h), (0..50).map(|k| format!("dark_{k}")).collect::<Vec<_>>());
+    h.click(h.beside(made, "▼").center());
+    h.beside(made, "⏵");
+    assert_eq!(cells(&h), [""; 0]);
+}
+
+/// The vignettes that stand beside the lines each by itself (its name, its component after it), as
+/// read: rows from the top, each from the left.
+fn cells(h: &Hand) -> Vec<String> {
+    let mut own: Vec<(i32, f32, String)> = vec![];
+    for (name, at) in h.texts.iter().filter(|t| t.0.starts_with("dark_")) {
+        let after = h.texts.iter().filter(|t| (t.1.center().y - at.center().y).abs() < 2.0 && t.1.left() > at.left());
+        if after.min_by(|a, b| a.1.left().total_cmp(&b.1.left())).is_some_and(|t| t.0 == "vignette ⏷") {
+            own.push((at.center().y.round() as i32, at.left(), name.clone()));
+        }
+    }
+    own.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    own.into_iter().map(|c| c.2).collect()
+}
+
+/// What is wrong with one of many is shown on their group, and opened on that one alone.
+#[test]
+fn a_fault_of_one_of_many_is_shown_on_their_group() {
+    let (mut h, made) = looped(12, "if k != 7 { dark.view(view); }");
+    let open = h.app.editor.shown().unwrap();
+    assert!(open.session.reasons().iter().any(|r| r.at.contains("dark_7")), "{:?}", open.session.reasons());
+    assert_eq!(open.doc.diagnosed(open.session.reasons()).iter().filter(|d| d.0 != made).count(), 0);
+    let marks = |h: &Hand| h.texts.iter().filter(|t| t.0 == "⚠" && t.1.left() > h.size.x * 0.5).map(|t| t.1).collect::<Vec<_>>();
+    let head = h.beside(made, "12 ×");
+    let folded = marks(&h);
+    assert_eq!(folded.len(), 1, "{folded:?}");
+    assert!((folded[0].center().y - head.center().y).abs() < 2.0);
+    h.click(h.beside(made, "⏵").center());
+    let name = h.beside(made, "dark_7");
+    let opened = marks(&h);
+    assert_eq!(opened.len(), 2, "{opened:?}");
+    assert!(opened.iter().any(|m| (m.center().y - name.center().y).abs() < 2.0 && m.right() <= name.left()), "{opened:?}, {name:?}");
 }

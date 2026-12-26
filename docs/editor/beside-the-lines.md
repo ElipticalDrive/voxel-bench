@@ -2,7 +2,8 @@
 
 Right of the code, scrolling with it, stands what each line makes, by the
 place the structure recorded (which moves with the text as it is typed): a node, input, output or
-unit in a row at its line, the several of one line under each other, each led to from its line.
+unit in a row at its line, those of several calls in one line under each other, each led to from
+its line; what one call makes several times (a loop) side by side.
 The row has its name, its component `⏷` (an input its type, an output what it shows, a unit its
 devices), `⚠` with the reason where one names it, its time (`🔥 cost` above measures it), whether
 it is being built and how often the last frame ran it, `⬅` what it reads and `➡` who reads it, the
@@ -18,10 +19,19 @@ its placement, each port with its edges and its knobs as rows stand under the na
 - *A knob*: its row is that of every other pane.
 - *The name*, by the right button: the node's menu; `rename` is typed in place.
 
-What a loop or a helper called more than once makes is marked `by hand`, the tip with its place and
-the reason: it is shown and its knobs are live, and the source is edited for the rest. What another
-file makes is listed above the code with its file and line. A reason that names a node, an edge or
-a unit stands at the line that makes it, as a build's diagnostic does.
+**What one call makes several times** (a loop, a helper called more than once) stands under one row
+with its count, `▼ 3 ×`, side by side in the order made, each with its knobs, time and errors, as
+many in a row as there is room for. More than four are folded into that row, `⏵ 50 ×`: it has their
+time summed, `◌ unchanged` where the last frame ran none of them and `⚠` where a reason names any. A
+click on the arrow opens or folds them. A click on the count selects them all, and their knobs stand
+under it: one set there is set on each, one edit; `≠` before a knob says that they differ, the first
+one's value shown. A click on the name of one selects it, all of it under its row of them, its knobs
+its own. The row is marked `by hand`, the tip with the place and the reason: the knobs are live, and
+the source is edited for the rest, how many there are among it; a click on it goes to the line. The
+source saved with another count is built and swapped in, and what it makes now stands there, the
+knobs set live kept. What another file makes is listed above the code with its file and line. A
+reason that names a node, an edge or a unit stands at the line that makes it, as a build's
+diagnostic does.
 
 Nothing of an edit made here is only here: each is a command, written into the source ([Editing](editing.md)).
 
@@ -80,7 +90,7 @@ the lines, the legend and this document read one table of marks.
 | a grey `ℹ` before a name | two of its inputs are expected to be of the same data, and nothing guarantees it (hover: what each is of; selected, it stands under it): it works on what it is given |
 | a component in red | the library has none of that name |
 | an edge's other end in red, red words after it | a reason names the edge |
-| `by hand` | it is changed in the source's text alone (hover: why) |
+| `by hand` | it is changed in the source's text alone (hover: why; a click goes to the line) |
 | `⏷` | what stands before it is chosen: a click lists the others |
 | `⬅` | what it reads follows: a click goes to the line making that |
 | `➡` | who reads it follows: a click goes to the line making that |
@@ -93,6 +103,7 @@ the lines, the legend and this document read one table of marks.
 | `◔ building` in green | code of it is being built |
 | `↻ ×K` in orange | the last frame ran it K rounds |
 | `◌ unchanged` in grey | the last frame ran nothing of it |
+| `⏵ N ×`, `▼ N ×` | one call of the source makes these N (a loop): a click on the arrow opens or folds them, one on the count selects them all, a knob then set on each |
 
 **How an edge came out**, as the Explain pane and the Status say it: `fused`, the reader computes the
 value in place, its writer's code compiled into its own (the value is still stored for any other

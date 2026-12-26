@@ -28,7 +28,7 @@ sets it is replaced, or a `.knob(name, value)` call is added after the calls nam
 where none sets it (a mode by its name); the Text pane says `runs as shown, the knobs set live;
 not saved`. Where the value is no literal (a constant, an expression, a helper's argument) or
 the call is in a loop, the knob is set live alone and the pane says at which line it is
-computed. The text is edited where the structure recorded its calls (the places the program's
+computed (a click goes there). The text is edited where the structure recorded its calls (the places the program's
 calls gave), every other byte kept, comments and formatting with them. A plain structural edit
 is applied to the structure shown at once, as to any program, and written into the text, not
 saved; refused by either, neither changes, and undo takes both back. Saved, the structure its

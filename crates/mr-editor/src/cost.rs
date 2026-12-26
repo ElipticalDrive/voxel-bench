@@ -117,6 +117,11 @@ pub struct NodeCost {
 }
 
 impl NodeCost {
+    /// What several cost together; `None`: none of them.
+    pub fn sum(all: impl Iterator<Item = NodeCost>) -> Option<NodeCost> {
+        all.reduce(|a, b| NodeCost { took: a.took + b.took, share: a.share + b.share, unmeasured: a.unmeasured + b.unmeasured })
+    }
+
     /// What is said of it beside its line: its milliseconds and share, or that it is not measured.
     pub fn said(&self) -> String {
         let ms = format!("{:.2} ms", self.took.as_secs_f64() * 1e3);
