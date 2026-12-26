@@ -17,15 +17,15 @@
 use std::{
     collections::HashSet,
     num::NonZeroU32,
-    rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use mr_core::{Failure, BuiltStructure, InputValue, Isolated, Library, Reply, Restarted, Shot, compile::Output};
 use mr_parts::{
     Dimensions, Feeder, Viewpoint,
+    display::{self, WHITE_POINT},
     flown::{self, Flight, Given, Pose},
-    image::Image,
     paced::{Live, caps},
 };
 use winit::{
@@ -37,8 +37,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-/// A window's surface for drawing pixels.
-type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
+use crate::surface::Surface;
 
 pub const KEYS: &str = "WASD move, Space/Q up and down, Shift faster, arrows or mouse drag look, \
                         Tab next output, R restart the shown renderer, C next frame cap, Esc quit";
@@ -78,6 +77,8 @@ struct View {
     /// A restart asked for and not yet answered; no frame is asked meanwhile.
     restarting: Option<Reply<Restarted>>,
     outputs: Vec<Output>,
+    /// The light of full white in each output, in cd/m2, by name.
+    whites: Vec<(String, f64)>,
     /// The outputs shown, by name (`run`'s connections to the window); `None`: every one.
     only: Option<Vec<String>>,
     /// A knob refused, a restart under way, or why the renderer failed (then it is asked
@@ -127,7 +128,9 @@ struct Viewer {
     drag: Option<(f64, f64)>,
     last: Instant,
     shown: (Instant, u32),
-    window: Option<(Rc<Window>, Surface)>,
+    window: Option<(Arc<Window>, Surface)>,
+    /// The display's headroom as the user says it (`--headroom`).
+    headroom: Option<u32>,
     /// Whether the shown output changed since it was drawn.
     stale: bool,
     /// Frames presented, all told.
@@ -273,19 +276,16 @@ impl Viewer {
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return fresh;
         };
-        if surface.resize(w, h).is_err() {
-            return fresh;
-        }
-        let Ok(mut buffer) = surface.buffer_mut() else {
-            return fresh;
-        };
-        let Some(image) = mr_parts::show(output, self.size) else {
+        let Some(seen) = mr_parts::seen(output, self.size) else {
             window.set_title(&format!("{name}: {}: not shown (no observer of {}, or no grid)", output.name, output.ty));
             return fresh;
         };
-        blit(&image, &mut buffer, size.width, size.height);
-        if buffer.present().is_ok() {
+        let of_white = view.whites.iter().find(|w| w.0 == output.name).map_or(WHITE_POINT, |w| w.1);
+        let grid = [seen.w, seen.h];
+        if surface.draw(seen, of_white, [w, h]) {
             self.presented += 1;
+        } else {
+            self.stale = true;
         }
         self.shown.1 += fresh as u32;
         let since = now - self.shown.0;
@@ -298,23 +298,11 @@ impl Viewer {
                 .unwrap_or_default();
             window.set_title(&format!(
                 "{name}: {} {}x{} | {fps:.0} fps{paced} | {} device waits per frame{error}",
-                output.name, image.w, image.h, view.waits
+                output.name, grid[0], grid[1], view.waits
             ));
             self.shown = (now, 0);
         }
         fresh
-    }
-}
-
-/// Draws `image` over the whole buffer, nearest pixel (0RGB words).
-fn blit(image: &Image, buffer: &mut [u32], w: u32, h: u32) {
-    for y in 0..h {
-        let sy = (y as u64 * image.h as u64 / h as u64) as usize;
-        for x in 0..w {
-            let sx = (x as u64 * image.w as u64 / w as u64) as usize;
-            let [r, g, b] = image.rgb[sy * image.w as usize + sx];
-            buffer[(y * w + x) as usize] = (r as u32) << 16 | (g as u32) << 8 | b as u32;
-        }
     }
 }
 
@@ -333,10 +321,8 @@ impl ApplicationHandler for Viewer {
             .create_window(attrs)
             .map_err(|e| e.to_string())
             .and_then(|w| {
-                let w = Rc::new(w);
-                let context = softbuffer::Context::new(w.clone()).map_err(|e| e.to_string())?;
-                let surface =
-                    softbuffer::Surface::new(&context, w.clone()).map_err(|e| e.to_string())?;
+                let w = Arc::new(w);
+                let surface = Surface::of(&w, self.headroom)?;
                 Ok((w, surface))
             });
         match made {
@@ -442,6 +428,7 @@ pub fn fly(
     let (cap, want) = crate::paced::rates()?;
     let stretch = crate::paced::stretch()?.unwrap_or(Live::STRETCH);
     let flight = Flight::given(&std::env::args().collect::<Vec<_>>())?;
+    let headroom = crate::surface::setting()?;
     let mut views = vec![];
     let mut pose = None;
     for (structure, renderer, feeder) in flown {
@@ -451,6 +438,7 @@ pub fn fly(
             pose = Some(Pose::of(&structure, &lib, &input, &steer)?);
         }
         let given = Given::of(&structure, &lib)?;
+        let whites = structure.outputs.iter().map(|(name, _)| (name.clone(), display::white(&structure, &lib, name))).collect();
         let sizes = mr_parts::dimensioned(&mr_parts::inputs_of(&structure));
         let pace = Live::new(renderer.name(), size, cap, want)?.stretched(stretch);
         views.push(View {
@@ -464,6 +452,7 @@ pub fn fly(
             asked: None,
             restarting: None,
             outputs: vec![],
+            whites,
             only: only.as_mut().and_then(Iterator::next),
             error: None,
             failed: false,
@@ -497,6 +486,7 @@ pub fn fly(
         last: now,
         shown: (now, 0),
         window: None,
+        headroom,
         stale: true,
         presented: 0,
         caps: (caps(cap), caps(cap).iter().position(|c| *c == cap).expect("given"), want),

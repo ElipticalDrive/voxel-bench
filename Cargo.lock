@@ -1990,7 +1990,9 @@ dependencies = [
  "mr-parts",
  "mr-testing",
  "mr-yardsticks",
+ "pollster",
  "softbuffer",
+ "wgpu",
  "winit",
 ]
 

@@ -3,10 +3,27 @@
 //! applies the display's curve, clips to the headroom the display states and rounds to its codes;
 //! it only converts (a tone curve is a post effect, before it). Not a node of any structure: the
 //! program runs it after the structure, on whatever it shows or saves.
+use mr_core::{BuiltStructure, Library, input};
 
 /// The default white point, in cd/m2: BT.2408's reference white. The view states the user's
 /// offset from it; the mapping reads their sum.
 pub const WHITE_POINT: f64 = 203.0;
+
+/// The knob by which an input node of a view states the user's offset from [`WHITE_POINT`], in
+/// cd/m2.
+pub const WHITE: &str = "white";
+
+/// The light of full white in output `output` of `structure`, in cd/m2: the default white point
+/// and the user's offset from it, as the view handed in whose picture it is states it (its knob
+/// [`WHITE`]); the default where no view reaches it.
+pub fn white(structure: &BuiltStructure, lib: &Library, output: &str) -> f64 {
+    let offset = |name: String| {
+        let node = structure.inputs.iter().find(|i| i.name == name)?;
+        let port = input::stored_type(lib, &node.ty).ok()?;
+        input::knobs(&port, &node.fields).into_iter().find(|(k, _)| k.knob.name == WHITE).map(|k| k.1)
+    };
+    WHITE_POINT + crate::chain::viewed(structure, lib, output).into_iter().find_map(offset).unwrap_or(0.0)
+}
 
 /// How a display turns its codes into light, read the other way: the code of a light, and the form
 /// its codes have.

@@ -87,7 +87,7 @@ fn an_unknown_option_is_refused_naming_the_options_the_command_has() {
     let (_, _, said) = multirenderer(&["show", "spine", "--option=fuse=off"]);
     assert!(!said.contains("no option"), "{said}");
     // A flight's are fly's, a number that is none refused before any window opens.
-    for option in ["--pitch-limit=-1", "--mouse=x", "--look=x", "--speed=x", "--fast=x"] {
+    for option in ["--pitch-limit=-1", "--mouse=x", "--look=x", "--speed=x", "--fast=x", "--headroom=x", "--headroom=9"] {
         let (ok, _, said) = multirenderer(&["fly", "spine", "64x40", option]);
         assert!(!ok && said.contains(&format!("bad `{option}`")), "{option}: {said}");
     }

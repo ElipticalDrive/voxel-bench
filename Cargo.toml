@@ -46,7 +46,10 @@ mr-core.workspace = true
 mr-editor.workspace = true
 mr-parts.workspace = true
 mr-yardsticks.workspace = true
+pollster.workspace = true
 softbuffer = "0.4"
+# An HDR window's surface: the wgpu the GPU parts are driven through.
+wgpu.workspace = true
 winit = "0.30"
 
 [dev-dependencies]

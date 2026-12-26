@@ -237,7 +237,7 @@ pub(crate) const PRECISION: InputKnob = InputKnob {
 /// the structure; the program's mapping to a display reads it. Its range is white at 80 cd/m2 (sRGB's) to 480.
 pub(crate) const WHITE: InputKnob = InputKnob {
     knob: KnobDecl {
-        name: "white",
+        name: crate::display::WHITE,
         default: Some(0.0),
         doc: "The offset of full white from 203 cd/m2, read by the mapping to a display.",
         range: Some((-123.0, 277.0)),

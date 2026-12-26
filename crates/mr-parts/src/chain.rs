@@ -363,6 +363,14 @@ pub fn feeding(structure: &BuiltStructure, output: &str) -> Vec<String> {
     structure.outputs.iter().find(|(n, _)| n == output).map_or(vec![], |(_, e)| reaching(structure, e.node.clone()))
 }
 
+/// The input nodes that make the view whose grid output `output` of `structure` is over
+/// ([`stated_by`]); all those feeding it where no value states its grid.
+pub(crate) fn viewed(structure: &BuiltStructure, lib: &Library, output: &str) -> Vec<String> {
+    let Some((_, end)) = structure.outputs.iter().find(|o| o.0 == output) else { return vec![] };
+    let node = stated_by(structure, lib, end).map_or_else(|| end.node.clone(), |v| v.1.node);
+    reaching(structure, node)
+}
+
 /// The input nodes whose values reach node `node` of `structure` (itself, where it is one).
 fn reaching(structure: &BuiltStructure, node: String) -> Vec<String> {
     let mut seen = vec![node];

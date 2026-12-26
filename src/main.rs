@@ -1,6 +1,7 @@
 //! The bench's command line.
 mod paced;
 mod readback;
+mod surface;
 mod window;
 
 use std::{fs, path::Path, process::ExitCode, time::Instant};
@@ -155,7 +156,14 @@ const USAGE: &str = "usage (RENDERER: a shipped renderer's name, as spine; edit 
   --look=RADIANS (anywhere)                    fly: turned per second an arrow key is held
                                                (default 1.5)
   --speed=LENGTH (anywhere)                    fly: moved per second a move key is held (default 10)
-  --fast=LENGTH (anywhere)                     fly: the same with Shift held (default 40)";
+  --fast=LENGTH (anywhere)                     fly: the same with Shift held (default 40)
+  --headroom=BITS (anywhere)                   run and fly: how far above white the display goes,
+                                               in whole bits (2: four times white), for a window
+                                               shown in HDR where the system offers it; needed
+                                               where the system does not say it, 0 for SDR.
+                                               view.headroom=BITS has the renderer give light
+                                               above white, view.white=OFFSET moves white from
+                                               203 cd/m2";
 
 /// The options each command has: the option as written (`=VALUE` where it takes one), and the
 /// commands it is given to (`worker` is what `run` and `fly` start with every option given).
@@ -170,6 +178,7 @@ const OPTIONS: &[(&str, &[&str])] = &[
     ("--look=RADIANS", &["fly", "worker"]),
     ("--speed=LENGTH", &["fly", "worker"]),
     ("--fast=LENGTH", &["fly", "worker"]),
+    ("--headroom=BITS", &["run", "fly", "worker"]),
     ("--judge", &["time"]),
     ("--record", &["time"]),
     ("--frames=N", &["readback"]),
