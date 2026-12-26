@@ -174,8 +174,8 @@ pub fn source_part(source: &Path) -> String {
 
 impl Parts {
     /// The parts of the crate at `root` (its directories of `kinds`, `src/` and `programs/`),
-    /// the core at `core`, and the renderer source `source` where one is given ([`source_part`]).
-    pub fn of(root: &Path, kinds: &[&str], core: &Path, source: Option<&Path>) -> Parts {
+    /// the core at `core`, and the renderer sources `sources` ([`source_part`]).
+    pub fn of(root: &Path, kinds: &[&str], core: &Path, sources: &[&Path]) -> Parts {
         let mut made: Vec<(String, Files)> = vec![];
         let mut one = |name: String, dirs: &[PathBuf], single: &[PathBuf], base: &Path| {
             let mut all = vec![];
@@ -216,7 +216,7 @@ impl Parts {
             one(format!("programs/{file}"), &[], &[root.join("programs").join(&file)], root);
         }
         one(CORE.into(), &[core.into()], &[], core);
-        if let Some(source) = source {
+        for &source in sources {
             let beside = source.parent().unwrap_or(Path::new(""));
             let own = source.file_stem().map(|s| beside.join(s)).into_iter().collect::<Vec<_>>();
             one(source_part(source), &own, &[source.into()], beside);
@@ -301,16 +301,20 @@ pub fn source(parts: &Parts, source: &Path) -> (String, String, Vec<String>) {
     (part, digest, runs)
 }
 
-/// What the renderer source `path` runs ([`source`]), as Rust: `own()` giving it
-/// (`mr_parts::host::Own`).
-pub fn written_source(parts: &Parts, path: &Path) -> String {
-    let (part, digest, runs) = source(parts, path);
-    let runs: Vec<String> = runs.iter().map(|r| format!("{r:?}.into()")).collect();
+/// What each of the renderer sources `paths` runs ([`source`]), as Rust: `own(K)` giving that of
+/// the one at `K` (`mr_parts::host::Own`).
+pub fn written_sources(parts: &Parts, paths: &[&Path]) -> String {
+    let mut arms = String::new();
+    for (k, path) in paths.iter().enumerate() {
+        let (part, digest, runs) = source(parts, path);
+        let runs: Vec<String> = runs.iter().map(|r| format!("{r:?}.into()")).collect();
+        let own = format!("part: {part:?}.into(), digest: {digest:?}.into(), runs: vec![{}]", runs.join(", "));
+        arms.push_str(&format!("        {k} => mr_parts::host::Own {{ {own} }},\n"));
+    }
     format!(
-        "/// What the components the renderer defines run, as the build derived it.\n\
-         fn own() -> mr_parts::host::Own {{\n    \
-         mr_parts::host::Own {{ part: {part:?}.into(), digest: {digest:?}.into(), runs: vec![{}] }}\n}}\n",
-        runs.join(", ")
+        "/// What the components the renderer at `of` defines run, as the build derived it.\n\
+         fn own(of: usize) -> mr_parts::host::Own {{\n    match of {{\n{arms}        \
+         _ => unreachable!(\"no renderer is at {{of}}\"),\n    }}\n}}\n"
     )
 }
 

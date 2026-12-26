@@ -1356,7 +1356,7 @@ impl Session {
                 // place of the one built: no build. One it cannot be handed (what only the
                 // system sets), its own, the knobs of its nodes set on it.
                 let command = || {
-                    let mut command = host::command(&host.program, &options);
+                    let mut command = host::command(host, &options);
                     command.args(settings.words());
                     command
                 };
@@ -1471,7 +1471,7 @@ impl Session {
         // the whole.
         let asked = boundary::asked(&set, &lib, &self.around).structure;
         let handed = (features_of(&asked, &lib) != features_of(&reported.structure, &lib)).then(|| {
-            let mut command = host::command(&host.program, &self.around.options);
+            let mut command = host::command(&host, &self.around.options);
             command.args(h.settings.words());
             Worker::start_built(&self.name, command, "", &asked)
         });

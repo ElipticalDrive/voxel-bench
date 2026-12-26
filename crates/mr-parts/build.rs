@@ -208,7 +208,7 @@ fn code_of(manifest: &str, kinds: &[&str]) {
     for dir in [root.join("src"), root.join("programs"), core.clone()] {
         println!("cargo::rerun-if-changed={}", dir.display());
     }
-    let parts = code::Parts::of(root, kinds, &core, None);
+    let parts = code::Parts::of(root, kinds, &core, &[]);
     let written = code::written(&parts, &features(&root.join("Cargo.toml")));
     fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("code.rs"), written).unwrap();
 }

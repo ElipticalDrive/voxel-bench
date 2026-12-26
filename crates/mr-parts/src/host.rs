@@ -2,6 +2,8 @@
 //! it and the workspace's crates, instantiates its struct of the fixed name
 //! ([`RENDERER`]) and serves it as a worker process ([`serve`]).
 //!
+//! The sources of a directory may also share one host ([`build_all`]): one build of them all.
+//!
 //! One host per source file and set of features, under `<target>/hosts/` (`<name>-<hash of its
 //! path and features>/`, holding `Cargo.toml`, `build.rs` and `main.rs`), all built into target
 //! directories of their own there (`<target>/hosts/target`, apart from the workspace's, whose
@@ -82,7 +84,7 @@ fn crates() -> (PathBuf, PathBuf) {
 /// rule its host's build follows: what a host built of it as it is now states.
 pub fn derived(source: &Path) -> Own {
     let (parts, core) = crates();
-    let found = crate::build_code::Parts::of(&parts, crate::KINDS, &core, Some(source));
+    let found = crate::build_code::Parts::of(&parts, crate::KINDS, &core, &[source]);
     let (part, digest, runs) = crate::build_code::source(&found, source);
     Own { part, digest, runs }
 }
@@ -126,6 +128,32 @@ pub struct Host {
     pub sources: Vec<PathBuf>,
 }
 
+impl Host {
+    /// The name its program knows its renderer by: its source's, without the extension.
+    pub fn renderer(&self) -> String {
+        stem(&self.source)
+    }
+
+    /// Its program, to serve its renderer.
+    fn started(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command.env(SERVED, self.renderer());
+        // The host finds its own libraries (its runpath, or beside it); those a caller run by cargo
+        // is told of are the workspace's builds, of other symbols.
+        command.env_remove("LD_LIBRARY_PATH").env_remove("DYLD_FALLBACK_LIBRARY_PATH");
+        command
+    }
+}
+
+/// The environment variable naming the renderer a host's program is started for
+/// ([`Host::renderer`]); not set, the program's only one.
+const SERVED: &str = "MR_HOST_RENDERER";
+
+/// The name of the file or directory `path`, without the extension.
+fn stem(path: &Path) -> String {
+    path.file_stem().map_or("renderer".into(), |s| s.to_string_lossy().to_string())
+}
+
 /// The files the dep-info file `path` (`TARGET: FILE FILE ...`, a space in a name escaped)
 /// lists; none where it cannot be read.
 fn dep_info(path: &Path) -> Vec<PathBuf> {
@@ -167,7 +195,7 @@ fn word(text: &str) -> String {
 }
 
 /// A hash of `text` that does not change between builds (FNV-1a).
-fn hash(text: &str) -> u64 {
+pub fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 
@@ -207,26 +235,27 @@ fn said(message: String) -> Vec<Diagnostic> {
 }
 
 /// The host's build script: the workspace's (`root`'s `build.rs`), then what the components
-/// `source` defines run ([`Own`]), written beside its output as `own.rs` (`fn own()`), where it
-/// changes.
-fn build_script(root: &Path, source: &Path) -> String {
+/// each of `sources` defines run ([`Own`]), written beside its output as `own.rs` (`fn own(K)`),
+/// where it changes; `of`: what the host is of.
+fn build_script(root: &Path, of: &Path, sources: &[PathBuf]) -> String {
     let (parts, core) = crates();
     let code = parts.join("build").join("code.rs");
-    let stem = source.file_stem().map(|s| source.with_file_name(s));
     let mut watched: Vec<PathBuf> = crate::KINDS.iter().chain(&["src", "programs"]).map(|k| parts.join(k)).collect();
-    watched.extend([core.clone(), source.to_path_buf()].into_iter().chain(stem));
+    watched.push(core.clone());
+    watched.extend(sources.iter().flat_map(|s| [s.clone(), s.with_extension("")]));
     let watched: Vec<String> = watched.iter().map(|p| p.display().to_string()).collect();
     format!(
-        "//! The build script of the host of the renderer in {source:?}, made by mr_parts::host: the\n\
-         //! workspace's, then what the components it defines run.\n\
+        "//! The build script of the host of {of:?}, made by mr_parts::host: the workspace's,\n\
+         //! then what the components each renderer there defines run.\n\
          #[path = {workspace:?}]\nmod workspace;\n#[allow(dead_code)]\n#[path = {code:?}]\nmod code;\n\n\
          use std::path::Path;\n\n\
          fn main() {{\n    workspace::main();\n\
-         \x20   let (parts, core, source) = (Path::new({parts:?}), Path::new({core:?}), Path::new({source:?}));\n\
+         \x20   let (parts, core) = (Path::new({parts:?}), Path::new({core:?}));\n\
+         \x20   let sources = {sources:?}.map(Path::new);\n\
          \x20   for watched in {watched:?} {{\n        if Path::new(watched).exists() {{\n            \
          println!(\"cargo::rerun-if-changed={{watched}}\");\n        }}\n    }}\n\
-         \x20   let found = code::Parts::of(parts, &{kinds:?}, core, Some(source));\n\
-         \x20   let text = code::written_source(&found, source);\n\
+         \x20   let found = code::Parts::of(parts, &{kinds:?}, core, &sources);\n\
+         \x20   let text = code::written_sources(&found, &sources);\n\
          \x20   let own = Path::new(&std::env::var(\"OUT_DIR\").unwrap()).join(\"own.rs\");\n\
          \x20   if std::fs::read_to_string(&own).ok().as_deref() != Some(text.as_str()) {{\n        \
          std::fs::write(&own, text).unwrap();\n    }}\n}}\n",
@@ -240,10 +269,32 @@ fn build_script(root: &Path, source: &Path) -> String {
 /// diagnostic where it fails.
 pub fn build(source: &Path) -> Result<Host, Vec<Diagnostic>> {
     let source = source.canonicalize().map_err(|e| said(format!("{}: {e}", source.display())))?;
+    let mut hosts = build_of(&source, std::slice::from_ref(&source))?;
+    Ok(hosts.remove(0))
+}
+
+/// The renderer sources of the directory `dir` (its `.rs` files), by name.
+pub fn sources(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut all: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "rs")).collect();
+    all.sort();
+    Ok(all)
+}
+
+/// The host of every renderer source of the directory `dir` ([`sources`]), in one build: they
+/// share one program, which serves the one it is started for ([`Host::renderer`]), so another
+/// source costs its own compiling alone. Every diagnostic where one does not build, by its file.
+pub fn build_all(dir: &Path) -> Result<Vec<Host>, Vec<Diagnostic>> {
+    let dir = dir.canonicalize().map_err(|e| said(format!("{}: {e}", dir.display())))?;
+    let all = sources(&dir).map_err(said)?;
+    if all.is_empty() { Ok(vec![]) } else { build_of(&dir, &all) }
+}
+
+/// The hosts of `sources`, one program made for `of` (the one source, or the directory of them).
+fn build_of(of: &Path, sources: &[PathBuf]) -> Result<Vec<Host>, Vec<Diagnostic>> {
     let (root, target, profile) = workspace();
     let features = crate::code().features;
-    let stem = source.file_stem().and_then(|s| s.to_str()).unwrap_or("renderer");
-    let name = format!("host-{}-{:016x}", word(stem), hash(&format!("{} {features:?}", source.display())));
+    let name = format!("host-{}-{:016x}", word(&stem(of)), hash(&format!("{} {features:?}", of.display())));
     let dir = target.join("hosts").join(&name);
     fs::create_dir_all(&dir).map_err(|e| said(format!("{}: {e}", dir.display())))?;
     let manifest = fs::read_to_string(root.join("Cargo.toml")).map_err(|e| said(format!("the workspace's manifest: {e}")))?;
@@ -257,15 +308,21 @@ pub fn build(source: &Path) -> Result<Host, Vec<Diagnostic>> {
         at("crates/mr-parts"),
         taken_tables(&manifest, &root),
     );
+    let (mut modules, mut served) = (String::new(), String::new());
+    for (k, source) in sources.iter().enumerate() {
+        modules.push_str(&format!("#[path = {:?}]\nmod renderer{k};\n", source.display().to_string()));
+        let main = format!("mr_parts::host::main::<renderer{k}::{RENDERER}>(own({k}))");
+        served.push_str(&format!("        ({:?}, || {main}),\n", stem(source)));
+    }
     let main = format!(
-        "//! The host of the renderer in {0}, made by mr_parts::host: it serves its struct `{RENDERER}`.\n\
-         #[path = {0:?}]\nmod renderer;\n\n\
+        "//! The host of {}, made by mr_parts::host: it serves the struct `{RENDERER}` of the renderer\n\
+         //! it is started for.\n{modules}\n\
          include!(concat!(env!(\"OUT_DIR\"), \"/own.rs\"));\n\n\
-         fn main() -> Result<(), String> {{\n    mr_parts::host::main::<renderer::{RENDERER}>(own())\n}}\n",
-        source.display(),
+         fn main() -> Result<(), String> {{\n    mr_parts::host::main_of(&[\n{served}    ])\n}}\n",
+        of.display(),
     );
     let lock = dir.join("Cargo.lock");
-    let script = build_script(&root, &source);
+    let script = build_script(&root, of, sources);
     let written = [(dir.join("Cargo.toml"), manifest), (dir.join("src/main.rs"), main), (dir.join("build.rs"), script)];
     fs::create_dir_all(dir.join("src")).map_err(|e| said(format!("{}: {e}", dir.display())))?;
     for (path, text) in &written {
@@ -318,9 +375,15 @@ pub fn build(source: &Path) -> Result<Host, Vec<Diagnostic>> {
     match program {
         Some(program) if ended.success() => {
             let made = target.join("hosts");
-            let mut sources = dep_info(&program.with_extension("d"));
-            sources.retain(|f| !f.starts_with(&made));
-            Ok(Host { source, program, warnings: diagnostics, sources })
+            let mut read = dep_info(&program.with_extension("d"));
+            read.retain(|f| !f.starts_with(&made));
+            let host = |source: &PathBuf| Host {
+                source: source.clone(),
+                program: program.clone(),
+                warnings: diagnostics.clone(),
+                sources: read.clone(),
+            };
+            Ok(sources.iter().map(host).collect())
         }
         _ if diagnostics.iter().any(|d| d.error) => Err(diagnostics),
         _ => {
@@ -351,12 +414,9 @@ pub fn options_given() -> Result<Options, String> {
     std::env::args().filter_map(|a| a.strip_prefix(OPTION).map(str::to_string)).try_fold(Options::default(), |o, a| o.with_word(&a))
 }
 
-/// The command running the program `program` of a host, compiling with `options`.
-pub fn command(program: &Path, options: &Options) -> Command {
-    let mut command = Command::new(program);
-    // The host finds its own libraries (its runpath, or beside it); those a caller run by cargo
-    // is told of are the workspace's builds, of other symbols.
-    command.env_remove("LD_LIBRARY_PATH").env_remove("DYLD_FALLBACK_LIBRARY_PATH");
+/// The command running the program of `host`, compiling with `options`.
+pub fn command(host: &Host, options: &Options) -> Command {
+    let mut command = host.started();
     command.args(option_args(options)).stdout(Stdio::null());
     command
 }
@@ -368,10 +428,9 @@ pub fn start(host: &Host, options: &Options) -> Worker {
 
 /// [`start`], its structure given `settings` ([`serve`]).
 pub fn start_with(host: &Host, options: &Options, settings: &Settings) -> Worker {
-    let name = host.source.file_stem().map_or("renderer".into(), |s| s.to_string_lossy().to_string());
-    let mut command = command(&host.program, options);
+    let mut command = command(host, options);
     command.args(settings.words());
-    Worker::start(&name, command, "")
+    Worker::start(&host.renderer(), command, "")
 }
 
 /// The library a structure the worker reported ([`Reported`]) is shown and fed by in another
@@ -447,8 +506,7 @@ fn far<R: Build>(own: Own) -> Result<(), String> {
 /// `options`: the caller sets [`FAR_KEY`] on it; it says where it listens on its standard
 /// output, piped.
 pub fn far_side(host: &Host, options: &Options) -> Command {
-    let mut command = Command::new(&host.program);
-    command.env_remove("LD_LIBRARY_PATH").env_remove("DYLD_FALLBACK_LIBRARY_PATH");
+    let mut command = host.started();
     command.arg(FAR).args(option_args(options)).stdout(Stdio::piped());
     command
 }
@@ -528,14 +586,24 @@ pub fn main<R: Build>(own: Own) -> Result<(), String> {
     }
 }
 
+/// What a host's program of the renderers `all` (each by name, [`Host::renderer`]) runs:
+/// [`main`] of the one it is started for ([`command`]).
+pub fn main_of(all: &[(&str, fn() -> Result<(), String>)]) -> Result<(), String> {
+    let named = std::env::var(SERVED).ok();
+    let one = match (&named, all) {
+        (None, [one]) => Some(one),
+        _ => all.iter().find(|(name, _)| named.as_deref() == Some(*name)),
+    };
+    let names = || all.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ");
+    one.ok_or_else(|| format!("{SERVED} names none of its renderers ({})", names()))?.1()
+}
+
 /// The checks of the components the renderer source `source` defines ([`checks`]), as the
 /// program of its host, built ([`build`]), makes them when asked [`CHECK`]; the build's
 /// diagnostics where it fails. A program that ends otherwise than its checks say is a failure.
 pub fn check(source: &Path) -> Result<Checked, Vec<Diagnostic>> {
     let host = build(source)?;
-    let mut command = Command::new(&host.program);
-    command.arg(CHECK).env_remove("LD_LIBRARY_PATH").env_remove("DYLD_FALLBACK_LIBRARY_PATH");
-    let ran = command.output().map_err(|e| said(format!("{}: {e}", host.program.display())))?;
+    let ran = host.started().arg(CHECK).output().map_err(|e| said(format!("{}: {e}", host.program.display())))?;
     let mut checked = Checked::default();
     for line in String::from_utf8_lossy(&ran.stdout).lines() {
         match line.strip_prefix(FAILED) {

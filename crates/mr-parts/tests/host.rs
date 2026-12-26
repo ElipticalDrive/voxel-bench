@@ -61,6 +61,28 @@ fn a_source_run_by_its_host_reports_the_structure_it_builds_here() {
     assert!(here.iter().all(|p| p.0), "{here:?}");
 }
 
+/// The sources of a directory built in one build: one program, serving for each host its own
+/// renderer, what that defines of its own with it and nothing of the others.
+#[test]
+fn the_sources_of_a_directory_share_one_program_each_served_as_alone() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sources-together");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["own.rs", "small.rs"] {
+        std::fs::copy(source(name), dir.join(name)).unwrap();
+    }
+    let hosts = mr_parts::host::build_all(&dir).unwrap_or_else(|d| panic!("{d:?}"));
+    assert_eq!(hosts.iter().map(|h| h.renderer()).collect::<Vec<_>>(), ["own", "small"]);
+    assert_eq!(hosts[0].program, hosts[1].program);
+    for (host, name) in hosts.iter().zip(["own.rs", "small.rs"]) {
+        let worker = mr_parts::host::start(host, &Options::default());
+        let together = worker.structure().wait().unwrap().unwrap();
+        let alone = mr_parts::host::reported(&source(name)).unwrap();
+        assert_eq!(together.structure, alone.structure, "{name}");
+        let own = |r: &mr_core::worker::Reported| r.own.len();
+        assert_eq!((own(&together), own(&together) > 0), (own(&alone), name == "own.rs"), "{name}");
+    }
+}
+
 #[test]
 fn a_source_that_does_not_compile_is_a_diagnostic_on_its_line() {
     let wrong = source("wrong.rs");
