@@ -5,7 +5,8 @@
 //!
 //! The medium is named by its index in the world's list of media: 0 the one around the cells, m
 //! the one inside cells of material m. An index past the list names none, and a stretch of no
-//! length holds none: there all light is kept and none added ([`Seen::CLEAR`]).
+//! length holds none: there all light is kept and none added ([`Seen::CLEAR`]). What a medium does over a
+//! stretch goes to that with the stretch's length.
 //!
 //! The ray asked along is the one its pixel looks along, the stretch counted from the eye, so a
 //! technique may keep what it finds once a frame by the pixel and the distance.
