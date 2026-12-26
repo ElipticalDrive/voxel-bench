@@ -449,7 +449,9 @@ impl Program {
             Source::Part => None,
         };
         let held = |p: &crate::asynchronous::Producer| p.has(run.as_deref().unwrap_or(node));
-        if let Some(p) = self.producers.iter().position(|p| held(p) && self.plan.nodes.iter().all(|n| n.id != node)) {
+        // What it gives another part arrives there at a node of its name.
+        let here = self.plan.nodes.iter().position(|p| p.id == node);
+        if let Some(p) = self.producers.iter().position(held).filter(|_| here.is_none_or(|n| self.known().arrives(n))) {
             let restarted = self.producers[p].start_over(node)?;
             restarted.into_iter().for_each(|i| self.restart(i));
             return Ok(());
@@ -458,7 +460,7 @@ impl Program {
         if let Some(run) = (0..self.plan.nodes.len()).filter_map(|n| self.far_run(n)).find(|r| r.has(node)) {
             return run.start_over(node);
         }
-        let n = self.plan.nodes.iter().position(|p| p.id == node).ok_or(format!("no node `{node}`"))?;
+        let n = here.ok_or(format!("no node `{node}`"))?;
         if self.plan.nodes[n].component.is_empty() {
             return Err(format!("`{node}` is the system's own: it holds no state to start over"));
         }

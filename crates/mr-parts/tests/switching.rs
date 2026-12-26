@@ -1033,13 +1033,18 @@ fn in_turns(g: &BuiltStructure, lib: &Library) -> Program {
     all_ready(g, lib, Options { deterministic: true, merge: Merge::Off, ..options() })
 }
 
+/// The first word of the first output of a run; 0 where none came.
+fn first_word(p: &mut Program) -> u32 {
+    p.next_values().unwrap()[0].words.first().copied().unwrap_or(0)
+}
+
 /// The outputs of 12 runs after `shine` is switched to `on`, runs giving what the one before
 /// gave left out.
 fn switched_to(p: &mut Program, on: f64) -> Vec<u32> {
     p.finish_preparing().unwrap();
     p.set_knob("v", "shine", on).unwrap();
     assert_eq!(p.switching().unwrap().waiting, None);
-    let mut given: Vec<u32> = (0..12).map(|_| p.next_values().unwrap()[0].words.first().copied().unwrap_or(0)).collect();
+    let mut given: Vec<u32> = (0..12).map(|_| first_word(p)).collect();
     given.dedup();
     given
 }
@@ -1217,6 +1222,22 @@ fn an_input_behind_another_section_fills_what_a_switch_started_over_there() {
     p.set_input("k", &element, vec![1; 3]).unwrap();
     let after = (0..6).map(|_| run(&mut p)).last().unwrap();
     assert_eq!(after[0], 3);
+}
+
+/// A producer's node starts over by its name though the caller's part reads what it gives, a node
+/// of that name standing there for what arrives.
+#[test]
+fn a_producers_node_starts_over_where_the_caller_reads_it() {
+    let lib = planted_library();
+    let edges = [("one.out", "sum.x", '~'), ("sum.out", "sum.last", '<'), ("sum.out", "shows.x", '~')];
+    let g = behind_shine(&[("sum", "trails_later"), ("shows", "hands_later")], &edges, "shows.out");
+    let mut p = in_turns(&g, &lib);
+    let runs = |p: &mut Program| (0..6).map(|_| first_word(p)).collect::<Vec<_>>();
+    let before = runs(&mut p);
+    p.start_over("sum").unwrap();
+    let after = runs(&mut p);
+    assert!(after.contains(&1) && after.last() < before.last().map(|b| b + 6).as_ref(), "{before:?}, then {after:?}");
+    assert!(p.start_over("v").unwrap_err().contains("the system's own"));
 }
 
 /// State made of nothing a switch makes otherwise goes on (what it was given once is not given
