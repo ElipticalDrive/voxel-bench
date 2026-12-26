@@ -264,7 +264,7 @@ G6b o:11-30 may  all n: OutputNode | sinks(n) in "one display or several, a file
 G6c o:11-30 default all n: OutputNode | sinks(n) = "the first display"
 G6d o:11-30 never some n: Node | knows(n, "where its inputs come from or what its outputs are used for")
 G7  o:11-30 must "analysis happens inside the structure, ahead of the output node"
-G7f o:12-09 must "the renderer only renders: the program using it talks to it through the input nodes and receives its results through the output nodes; an edge that carries both ways [G27] carries back through its input node; the renderer does no post-processing and generates nothing, and which parts of a world are loaded is the program's to decide [G28]"
+G7f o:12-09 must "the renderer only renders: the program using it talks to it through the input nodes and receives its results through the output nodes; an edge that carries both ways [G27] carries back through its input node; the renderer does no post-processing and generates nothing"
 G8  o:11-30 must   all x | x in "camera, time, the world with its changes" => via_boundary(x)
 G8a o:11-30 never  some x, n: Node | reaches(x, n) and not via_boundary(x)
 G8b o:11-30 never some g: Structure | "g generates its own world" -- the world and the camera data are inputs to the renderer
@@ -365,20 +365,21 @@ G27a p must   "what travels is a state, never a single message: back, the region
 G27b p must   "a region stays while it is wanted; any other may go when space is needed"
 G27c p default "everything is wanted"                        -- where nobody states a wish; this costs nothing
 G27d p may    "a storage provides a region to another storage on the same edge, only at the detail asked for"
-G27e p is     "the providers behind the source (memory, disk, a generator, a server) are a chain, each passing on what it cannot give"
+G27e p is     "the source and the providers behind it (memory, disk, a generator, a server) are a chain, each passing on what it cannot give; they decide only how a region asked for is got"
 G27f p must   "a region that cannot be given is marked cannot ever or not now, the second asked for again; empty space is a region given, no failure; the mark reaches whoever stated the wish, never a technique [G8w]"
 G30 o:12-26 must "whatever takes a world edge directly either implements some way of communicating over it or states that it is a passive reader; there is no default"
 G30a p must   "one stating neither is refused before code is made, by name"
-G30b p is     "a passive reader takes what arrives, asks for nothing and provides nothing"
+G30b p is     "a passive reader decides nothing and provides nothing: it takes what arrives"
 G31 o:12-26 may "each side of the world edge has a strategy of its own for how it talks: a loading algorithm can be smart, using inside knowledge of the world's storage"
 G31a p may    "a side states what it knows as optional hints in terms common to all: the unit it takes in cheapest, the room left, what a region costs to give, take or drop"
               -- a side stating none loses nothing but speed
-G31b p never  "a hint says which component a side is"         -- any loader works with any storage, one using the hints does better; nothing is written per pair [P3]
+G31b p never  "a hint says which component a side is"         -- nothing is written per pair [P3]; a strategy using the hints does better
+G33 o:12-26 must "the storage mechanism decides when to load and what, by its strategy; a user may override that strategy with one of their own, and the system ensures that they can"
 G32 o:12-26 may "whatever takes a world edge directly implements any number of such strategies; which one it uses is a knob of that node"
-G32a p must   "the knob's values are the strategies the node states, with parameters as an edge type's ways have them [T23a]"
-G28 o:12-26 must "the program's loader decides what is loaded; the renderer gives it a heuristic, computed from the view approximately and without rendering: what is visible and what affects the image"
-              -- so that whoever writes a loader need not find out what matters
-G28a p must   "the wish is stated by a replaceable node over the view and the world, or by the program; a storage knows no view"
+G32a p must   "the knob's values are the strategies the node states, with parameters as an edge type's ways have them [T23a]; where it takes one of the program's own, that is given there as any choice of a component is, without rewriting the storage; written in the common terms [G31a], one strategy serves every storage that takes strategies"
+G28 o:12-26 must "a heuristic informs the strategy [G33], computed from the view approximately and without rendering: what is visible and what affects the image"
+              -- so that whoever writes a strategy need not find out what matters
+G28a p must   "the heuristic is given by a replaceable node over the view and the world, or by the program; a storage knows no view: its strategy reads the heuristic and what the other side states, and asks for regions"
 G28b p must   "that node counts an absent part as see-through, and takes in what lies towards the lights where shadows are requested and a radius around what is visible where bounces are"
 G29 p  never  "something waits for a region"                  -- it arrives in a later run, as an ordinary change of the world
 G29a p must   "what is made from a storage and not from the world edge follows that storage"

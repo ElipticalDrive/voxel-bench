@@ -13,31 +13,36 @@
   - **◇** A region stays while it is wanted; any other may go when space is needed.
   - **◇** Where nobody states a wish, everything is wanted, and this costs nothing.
   - **◇** A storage may provide a region to another storage on the same edge, only at the detail
-    asked for. The providers behind the source (memory, disk, a generator, a server) are a chain,
-    each passing on what it cannot give.
+    asked for. The source and the providers behind it (memory, disk, a generator, a server) are a
+    chain, each passing on what it cannot give; they decide only how a region asked for is got.
   - **◇** A region that cannot be given is marked *cannot ever* or *not now*; the second is asked
     for again. Empty space is a region given, no failure. The mark reaches whoever stated the wish,
     never a technique.
 - Whatever takes a world edge directly either implements some way of communicating over it or
   states that it is a passive reader. There is no default (owner, 2026-12-26).
   - **◇** One stating neither is refused before code is made, by name.
-  - **◇** A passive reader takes what arrives, asks for nothing and provides nothing.
+  - **◇** A passive reader decides nothing and provides nothing: it takes what arrives.
 - Because both sides of the world edge talk, each may have a strategy of its own for how it does
   so: a loading algorithm can be smart, using inside knowledge of the world's storage (owner,
   2026-12-26).
   - **◇** A side states what it knows as optional hints in terms common to all: the unit it takes in
     cheapest, the room left, what a region costs to give, take or drop; never which component it
-    is. So any loader works with any storage, one using the hints does better, and nothing is
-    written per pair. A side stating none loses nothing but speed.
+    is. So nothing is written per pair, and a strategy using the hints does better. A side
+    stating none loses nothing but speed.
+- The storage mechanism decides when to load and what, by its strategy. A user may override that
+  strategy with one of their own, and the system must ensure that they can (owner, 2026-12-26).
 - Whatever takes a world edge directly may implement any number of such strategies; which one it
   uses is a knob of that node (owner, 2026-12-26). **◇** The knob's values are the strategies the
   node states, with parameters as an edge type's ways have them ([Edge types](edge-types.md),
-  Serialization).
-- The program's loader decides what is loaded. The renderer gives it a heuristic, so that whoever
-  writes a loader need not find out what matters: from the view it can be computed approximately,
-  without rendering, what is visible and what affects the image (owner, 2026-12-26).
-  - **◇** The wish is stated by a replaceable node over the view and the world, or by the program;
-    a storage knows no view.
+  Serialization). Where it takes one of the program's own, that is given there as any choice of a
+  component is, without rewriting the storage; written in the common terms, one strategy serves
+  every storage that takes strategies.
+- A heuristic informs the strategy, so that whoever writes one need not find out what matters:
+  from the view it can be computed approximately, without rendering, what is visible and what
+  affects the image (owner, 2026-12-26).
+  - **◇** The heuristic is given by a replaceable node over the view and the world, or by the
+    program. A storage knows no view: its strategy reads the heuristic and what the other side
+    states, and asks for regions.
   - **◇** That node counts an absent part as see-through. It takes in what lies towards the lights
     where shadows are requested, and a radius around what is visible where bounces are.
 - **◇** Nothing waits for a region: it arrives in a later run, as an ordinary change of the world.
