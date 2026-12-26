@@ -2771,6 +2771,111 @@ fn values_made_for_a_case_meet_it() {
     mr_core::check::whole_count("values_made: case met by values sampled as usual", met_only_there);
 }
 
+/// What [`on_edges`] plants in a frame: nothing, at a sample beside one meeting an edge exactly
+/// what that one may see, or at one meeting an edge what is seen elsewhere.
+#[derive(Clone, Copy, PartialEq)]
+enum Wrong {
+    Nowhere,
+    Beside,
+    Elsewhere,
+}
+
+/// The reference `face_rays` as a technique leaving the case `edge` free and giving of the answers
+/// allowed the second, `wrong` planted in one sample a frame where there is a place for it;
+/// `planted` holds the cell that stood there and the one planted, each pair once however often the check
+/// runs it.
+fn on_edges(wrong: Wrong, planted: Arc<Mutex<BTreeSet<Vec<u32>>>>) -> Component {
+    let lib = mr_parts::library();
+    let mut c = lib.component("face_rays").expect("listed");
+    let any = c.cases.decides.iter().find(|d| d.knob == "edge").and_then(|d| d.any).expect("a case left free");
+    let form = c.outputs[0].stored_form().expect("hits are stored");
+    let cell = ["cx", "cy", "cz"].map(|n| form.fields.iter().find(|f| f.name == n).expect("a field of the cell").word);
+    c.meta = compared(&lib, &c);
+    c.cases = Cases { keeps: vec![Keeps { case: "edge", mode: any.name, apis: &[] }], ..Default::default() };
+    c.knobs.iter_mut().for_each(|k| k.modes = &[]);
+    let (new, hits) = (c.new.clone(), c.outputs[0].clone());
+    c.new = mr_core::node_maker(move |k| {
+        let held = hits.parts.as_ref().map_or(0, |p| p.bits(k.held_out.iter().filter(|h| h.0 == 0).map(|h| h.1)));
+        let ranked = |rank: usize| {
+            let mut k = k.clone();
+            for (name, value) in &mut k.values {
+                match *name {
+                    "edge" => *value = any.value,
+                    "rank" => *value = rank as f64,
+                    _ => {}
+                }
+            }
+            new(&k)
+        };
+        // Every side of an edge: more ranks than a ray meeting a corner has sides.
+        let (mut others, planted) = ((1..8).map(ranked).collect::<Vec<_>>(), planted.clone());
+        let call = move |first: &mut dyn DynNode, f: usize, io: &mut Io| {
+            let mut words = |node: &mut dyn DynNode| {
+                node.call(f, io);
+                (form.upload)(&io.take_output(0).expect("its hits"))
+            };
+            let mut allowed = vec![words(first)];
+            allowed.extend(others.iter_mut().map(|n| words(&mut **n)));
+            let mut out = allowed[1].clone();
+            // As many words a hit as the parts held take.
+            let n = out.len() / io.count().max(1);
+            let at = |i: usize| allowed.iter().map(move |w| &w[i * n..][..n]);
+            // The cell met tells a wrong answer, whatever else moves with the ray.
+            let same = |a: &[u32], b: &[u32]| cell.iter().all(|&w| a[w] == b[w]);
+            let of = |i: usize, hit: &[u32]| at(i).any(|a| same(a, hit));
+            let edge = |i: &usize| at(*i).any(|a| a != &allowed[0][i * n..][..n]);
+            let all = 0..out.len() / n;
+            let found = all.clone().filter(edge).find_map(|i| match wrong {
+                Wrong::Nowhere => None,
+                Wrong::Beside => all.clone().filter(|j| j.abs_diff(i) == 1 && !edge(j)).find_map(|j| Some((j, at(i).find(|a| !of(j, a))?.to_vec()))),
+                Wrong::Elsewhere => all.clone().find_map(|j| Some((i, at(j).find(|a| !of(i, a) && a.iter().any(|&w| w != 0))?.to_vec()))),
+            });
+            if let Some((i, hit)) = found {
+                out[i * n..][..n].copy_from_slice(&hit);
+                planted.lock().unwrap().insert(cell.iter().flat_map(|&w| [allowed[0][i * n + w], hit[w]]).collect());
+            }
+            io.put_value(0, (form.download)(&out, None, held));
+        };
+        Box::new(Planted { inner: ranked(0), call: Box::new(call) })
+    });
+    c
+}
+
+/// A ray meeting an edge of faces exactly may see what lies on either side, and nothing else may
+/// differ: a technique giving the other side's answer wherever there is one scores 100 % where it
+/// leaves that free, below it where it says it does not; one more answer of the kind beside such a
+/// ray, or of a face that is not at the edge, scores as different each.
+#[test]
+fn only_a_ray_meeting_an_edge_exactly_may_see_either_side() {
+    let score = |&(wrong, free): &(Wrong, bool)| {
+        let planted = Arc::new(Mutex::new(BTreeSet::new()));
+        let mut c = on_edges(wrong, planted.clone());
+        if !free {
+            c.cases.keeps = vec![];
+        }
+        let mut lib = mr_parts::library();
+        lib.components_mut().push(("planted", mr_core::component_maker(move || c.clone())));
+        let scores = check(&lib, "planted", &Sampling { ways: 1, ..Sampling::default() });
+        let mut off = 0;
+        for s in &scores {
+            println!("{s}");
+            let o = s.outcome.as_ref().unwrap_or_else(|e| panic!("{s}: {e}"));
+            assert!(o.total > 0, "{s}");
+            off += o.total - o.equal;
+        }
+        let planted = planted.lock().unwrap().len();
+        (off, planted)
+    };
+    let of = [(Wrong::Nowhere, true), (Wrong::Nowhere, false), (Wrong::Beside, true), (Wrong::Elsewhere, true)];
+    let scored = mr_core::check::each_at_once(&of, score);
+    assert_eq!(scored[0], (0, 0));
+    assert!(scored[1].0 > 0, "no ray of the check meets an edge");
+    // Nothing differs without them, and each of them does.
+    for &(off, planted) in &scored[2..] {
+        assert!(planted > 0 && off >= planted, "{off} differ, {planted} planted");
+    }
+}
+
 /// One reference per meaning, its features inside it: the techniques of the type of `lit_shade`
 /// are judged by one reference, whatever features each holds. A feature planted in that
 /// reference and in `lit_shade` (read by their hits, of their direction) adds one set of modes the technique is

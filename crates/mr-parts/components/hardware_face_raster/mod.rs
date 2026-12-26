@@ -77,6 +77,8 @@ pub fn component() -> Component {
         }],
         code: vec![("wgsl", WGSL)],
         meta: &[("is", "technique")],
+        // A GPU rounds the camera's ray, so one meeting an edge exactly falls on either side of it.
+        cases: mr_core::Cases { keeps: vec![mr_core::Keeps { case: "edge", mode: "any", ..Default::default() }], ..Default::default() },
         loss: ray_query::CAST_ON_DEVICE,
         ..Component::new(
             "The nearest front face hit through each pixel, faces drawn by the GPU's rasteriser.",

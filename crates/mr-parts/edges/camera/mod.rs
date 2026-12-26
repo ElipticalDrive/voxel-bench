@@ -51,6 +51,13 @@ pub trait Camera {
         }
         best.map(|(_, at)| at)
     }
+    /// The ray [`Camera::ray`] gives rounded, without rounding, for references deciding what a ray
+    /// meeting an edge exactly may see. The default says nothing (`None`): no ray of the camera
+    /// is known to meet one.
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
+        let _ = (px, screen);
+        None
+    }
 }
 
 /// What a camera edge carries.
@@ -70,6 +77,9 @@ impl<T: Camera + ?Sized> Camera for &T {
     fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
         (**self).pixel(p, screen)
     }
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
+        (**self).exact(px, screen)
+    }
 }
 
 /// A shared one calls it.
@@ -86,6 +96,9 @@ impl<T: Camera + ?Sized> Camera for Arc<T> {
     fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
         (**self).pixel(p, screen)
     }
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
+        (**self).exact(px, screen)
+    }
 }
 
 /// Its dynamic form: each call counted.
@@ -101,6 +114,10 @@ impl<T: Camera> Camera for Indirect<T> {
     fn pixel(&self, p: Vec3, screen: [u32; 2]) -> Option<[f32; 2]> {
         self.tick();
         self.0.pixel(p, screen)
+    }
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
+        self.tick();
+        self.0.exact(px, screen)
     }
 }
 
@@ -294,6 +311,15 @@ impl Camera for Pinhole {
         let y = (1.0 + self.shift - math::dot(d, self.up) / z / self.half) / 2.0 * h - 0.5;
         Some([x, y])
     }
+    /// The formula of [`Pinhole::through`] times the frame's height, neither divided nor made
+    /// length 1.
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
+        let ([x, y], [w, h]) = (px.map(f64::from), screen.map(f64::from));
+        let half = f64::from(self.half);
+        let across = (self.right, half, x * 2.0 + 1.0 - w);
+        let up = [h - 1.0 - y * 2.0, f64::from(self.shift) * h].map(|by| (self.up, half, by));
+        Some(exact::Through::along(self.eye, &[(self.forward, 1.0, h), across, up[0], up[1]]))
+    }
 }
 
 /// A pinhole camera in WGSL (the code of a component giving a [`Pinhole`] as its words, see
@@ -435,6 +461,9 @@ pub struct Rays(pub Vec<Ray>);
 impl Camera for Rays {
     fn ray(&self, px: [u32; 2], screen: [u32; 2]) -> Cast {
         Cast::point(self.0[(px[1] * screen[0] + px[0]) as usize])
+    }
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
+        Some(exact::Through::of(&self.ray(px, screen).ray))
     }
 }
 
