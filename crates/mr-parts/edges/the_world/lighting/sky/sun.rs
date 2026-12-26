@@ -59,7 +59,8 @@ pub fn shade(c: Vec3, n: [f32; 3], t: f32, ray: &Ray, l: &Lights, list: &[Light]
 /// The same as [`lit`] per pixel in WGSL, for a node of the family whose input ports are
 /// named `$hits` (hits holding their orientation), `$materials`, `$sky` (the sky's light),
 /// `$lights` (the list of lights, declaring `lights::WGSL`) and `$camera`:
-/// `fn $self.shaded(px, screen, h) -> Rgb`, the sky on a miss, black without materials, and
+/// `fn $self.shaded(px, screen, h) -> Rgb`, the sky on a miss (the materials' colour
+/// black where the list is empty, a picture showing all the same), and
 /// `fn $self.colour(px, screen, h) -> Rgb`, the
 /// hit point from the camera's ray at the hit's `t`. It calls the node's own
 /// `fn $self.open(px: vec2<u32>, origin: vec3<f32>, n: vec3<f32>) -> f32` (the share of the side's
@@ -89,17 +90,18 @@ fn $self.shaded(px: vec2<u32>, screen: vec2<u32>, h: $type.", $hits, ") -> Rgb {
     let l = $any.", $sky, "(0u);
     if (h.material == 0u) { return Rgb(l.r, l.g, l.b); }
     let count = $count.", $materials, ";
-    if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
-    let m = $any.", $materials, "(min(h.material - 1u, count - 1u));
+    var c = vec3<f32>(0.0);
+    if (count > 0u) {
+        let m = $any.", $materials, "(min(h.material - 1u, count - 1u));
+        c = vec3<f32>(m.r, m.g, m.b);
+    }
     let n = vec3<f32>(h.nx, h.ny, h.nz);
     let side = lights_side(l, n);
     let r = $", $camera, ".ray(px, screen);
     let origin = r.origin + r.dir * h.t + n * (1.0 / 1024.0);
     let open = $self.open(px, origin, n);
 $with textures
-    let c = $self.surface(h, vec3<f32>(m.r, m.g, m.b));
-$else
-    let c = vec3<f32>(m.r, m.g, m.b);
+    c = $self.surface(h, c);
 $end
     // Per component: a vector times two numbers the GPU multiplies in another order (NVIDIA).
     let ambient = vec3<f32>(c.x * side * open, c.y * side * open, c.z * side * open);

@@ -46,6 +46,11 @@ fn compiled(g: &BuiltStructure) -> Result<Program, Option<String>> {
 
 /// The image `g` gives; `None` where its devices cannot be opened here.
 fn image(g: &BuiltStructure) -> Option<Vec<u32>> {
+    image_among(g, &mr_parts::worlds())
+}
+
+/// [`image`], the world with pictures per side taken from `all`.
+fn image_among(g: &BuiltStructure, all: &[(&'static str, mr_parts::World)]) -> Option<Vec<u32>> {
     let p = match compiled(g) {
         Ok(p) => p,
         Err(None) => return None,
@@ -53,7 +58,7 @@ fn image(g: &BuiltStructure) -> Option<Vec<u32>> {
     };
     let world = mr_testing::pictured_by_side().to_string();
     let chosen: Vec<(String, String)> = p.inputs().iter().map(|i| (i.0.clone(), world.clone())).collect();
-    let feeder = mr_parts::feed::Feeder::among(&mr_parts::worlds(), &p.inputs(), &chosen);
+    let feeder = mr_parts::feed::Feeder::among(all, &p.inputs(), &chosen);
     let mut p = Fed::of(p, feeder.unwrap_or_else(|e| panic!("{e}")));
     mr_parts::set_size(&mut p, [SIDE, SIDE]).unwrap();
     let f = p.frame().unwrap_or_else(|e| panic!("{e}"));
@@ -131,6 +136,41 @@ fn every_shader_shows_far_textures_by_their_levels() {
                 continue;
             };
             assert_ne!(Some(levels), image(&shaded(shader, false, gpu)), "{shader}, gpu {gpu}: the levels change nothing far away");
+        }
+    }
+}
+
+/// The feed of the world with pictures per side, its list of the materials' colours empty.
+fn colourless(path: &str) -> Option<mr_parts::NewFeed> {
+    if path == "materials.colours" {
+        return Some(|_| Box::new(Vec::new));
+    }
+    let worlds = mr_parts::worlds();
+    (worlds.iter().find(|w| w.0 == mr_testing::pictured_by_side()).expect("the world").1.feed)(path)
+}
+
+/// Where the list of the materials' colours is empty a surface with a picture shows it all the
+/// same, and one of none is black, in a shader of each node type, on the CPU and on the GPU: against the
+/// image with the colours, a pixel is the same or black, and some that are the same show no sky.
+#[test]
+fn a_picture_shows_where_no_material_has_a_colour() {
+    let _keep = mr_core::Keep::new();
+    let mut all = mr_parts::worlds();
+    all.retain(|w| w.0 == mr_testing::pictured_by_side());
+    all[0].1.feed = colourless;
+    for shader in ["face_shade", "lit_shade"] {
+        for gpu in [false, true] {
+            let g = shaded(shader, false, gpu);
+            let (Some(with), Some(without)) = (image(&g), image_among(&g, &all)) else {
+                eprintln!("{shader} gpu {gpu}: its devices cannot be opened here, skipped");
+                continue;
+            };
+            let (with, without) = (with.as_chunks::<3>().0, without.as_chunks::<3>().0);
+            let changed: Vec<_> = with.iter().zip(without).filter(|(a, b)| a != b).map(|(_, b)| b.map(f32::from_bits)).collect();
+            assert!(changed.iter().all(|c| *c == [0.0; 3]), "{shader}, gpu {gpu}: {changed:?}");
+            // The first pixel, a corner's, sees the sky.
+            let pictured = with.iter().zip(without).filter(|(a, b)| a == b && **a != with[0] && a.map(f32::from_bits) != [0.0; 3]).count();
+            assert!(pictured > 0, "{shader}, gpu {gpu}: no picture shows, {} pixels turned black", changed.len());
         }
     }
 }

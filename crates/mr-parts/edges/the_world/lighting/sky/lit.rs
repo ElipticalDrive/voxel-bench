@@ -45,8 +45,8 @@ pub fn colour(
 
 /// The same as [`colour`] per pixel in WGSL, for a shader whose input ports are named `hits`
 /// (holding their orientation when lit, and their place with textures), `materials`, `sky`
-/// and `pictures`: `fn $self.colour(px, screen, h) -> Rgb` black
-/// without materials; `$miss` a
+/// and `pictures`: `fn $self.colour(px, screen, h) -> Rgb`, the
+/// materials' colour black where the list is empty (a picture shows all the same); `$miss` a
 /// WGSL expression of the colour on a miss (of `l` the lights, `px`, `screen`), `$then` one of
 /// the colour on a hit (of `c` the surface's colour times the light on its side, `l`, `h`).
 /// With the feature `textures` it calls the node's own `$self.surface(h, c)`
@@ -66,9 +66,11 @@ $else
     if (h.material == 0u) { return Rgb(0.0, 0.0, 0.0); }
 $end
     let count = $count.materials;
-    if (count == 0u) { return Rgb(0.0, 0.0, 0.0); }
-    let m = $any.materials(min(h.material - 1u, count - 1u));
-    var s = vec3<f32>(m.r, m.g, m.b);
+    var s = vec3<f32>(0.0);
+    if (count > 0u) {
+        let m = $any.materials(min(h.material - 1u, count - 1u));
+        s = vec3<f32>(m.r, m.g, m.b);
+    }
 $with textures
     s = $self.surface(h, s);
 $end
