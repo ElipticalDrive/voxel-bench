@@ -11,7 +11,8 @@
 //! A node over items scattering on a work group of two and of three (planted sums of whole
 //! numbers and of floats, and a unique scatter) gives the grid it gives on one unit: each member
 //! writes the grid whole and the grids join by the scatter's combine. An ordered combine there
-//! is refused by name, and so is a grid whose extent is read in pieces.
+//! is refused by name, and so is a grid whose extent is read in pieces. An item keeps its index
+//! in the whole set, and the set's count, on whichever member it runs.
 use mr_core::structure::{Node, Structure, Unit};
 use mr_core::{Access, Cells, Combine, Component, Domain, DynNode, FnDecl, BuiltStructure, Io, Library, Options, Out, Program, Read, UnitSpec, Write};
 use mr_testing::{built, end, frame_stored, structure, link, node_of};
@@ -414,6 +415,7 @@ fn library() -> Library {
         ("items_sum", mr_core::component_maker(items_sum)),
         ("items_ordered", mr_core::component_maker(items_ordered)),
         ("items_mark", mr_core::component_maker(items_mark)),
+        ("numbered", mr_core::component_maker(numbered)),
         ("items_nearest", mr_core::component_maker(items_nearest)),
         ("grid_nearest", mr_core::component_maker(grid_nearest)),
         ("crashing", planted(&colour, Access::AtOwn, view.1)),
@@ -660,6 +662,72 @@ fn seeds() -> Component {
         outputs: vec![words("out", true), words("size", false)],
         functions: vec![FnDecl { writes, apis: vec![apis().0], ..FnDecl::new("seeds", Domain::Once) }],
         ..Component::new("Planted seeds.", mr_core::node_maker(|_| Box::new(Seeds)))
+    }
+}
+
+/// Over the items `in`: `out` each by [`numbered_as`].
+fn numbered() -> Component {
+    let (reads, writes) = (vec![Read::Input { input: 0, how: Access::AtOwn }], vec![Write::Output { port: 0, how: Out::One }]);
+    Component {
+        inputs: vec![words("in", true)],
+        outputs: vec![words("out", true)],
+        functions: vec![FnDecl { reads, writes, apis: vec![apis().0], ..FnDecl::new("number", Domain::Items { input: 0 }) }],
+        ..Component::new("Planted: items numbered.", mr_core::node_maker(|_| Box::new(Numbered)))
+    }
+}
+
+/// The low byte of item `v`, the number of items and the item's index `i`, in one word.
+fn numbered_as(v: u32, count: u32, i: u32) -> u32 {
+    v << 24 | count << 12 | i
+}
+
+struct Numbered;
+
+impl DynNode for Numbered {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let (count, items) = io.items(io.input::<Vec<u32>>(0).iter());
+        let out: Vec<u32> = items.map(|(i, &v)| numbered_as(v, count, i)).collect();
+        io.put(0, out);
+    }
+}
+
+/// An item keeps its index in the whole set, and the set's count, on whichever member of a work
+/// group it runs: given its piece by a split, and by an earlier node of the group.
+#[test]
+fn an_item_keeps_its_index_in_a_share() {
+    let lib = library();
+    let first: Vec<u32> = (0..ITEMS).map(|i| numbered_as((i * 37) % ITEMS, ITEMS, i)).collect();
+    let second: Vec<u32> = (0..).zip(&first).map(|(i, &v)| numbered_as(v, ITEMS, i)).collect();
+    for members in [0, 2, 3] {
+        let g = built(|s| {
+            let (seed, a, b) = (s.node("seeds").named("s"), s.node("numbered").named("a"), s.node("numbered").named("b"));
+            let (mut given, mut placed) = (seed.out("out"), [a, b]);
+            if members > 0 {
+                let group = all(s, members);
+                placed = placed.map(|n| n.within(group));
+                let cut = s.node("split").named("cut");
+                cut.read("whole", given);
+                given = cut.out("pieces");
+            }
+            for (node, name) in placed.into_iter().zip(["first", "second"]) {
+                node.read("in", given);
+                given = node.out("out");
+                let shown = if members > 0 {
+                    let whole = s.node("join").named(&format!("{name}_whole"));
+                    whole.read("pieces", given.clone());
+                    whole.out("whole")
+                } else {
+                    given.clone()
+                };
+                s.output(shown).named(name);
+            }
+        });
+        for deterministic in [false, true] {
+            let got: std::collections::HashMap<_, _> = mr_testing::stored_words(&mut made(&g, &lib, deterministic));
+            for (name, want) in [("first", &first), ("second", &second)] {
+                assert_eq!(&got[name], want, "{name} on {members} members, deterministic {deterministic}");
+            }
+        }
     }
 }
 

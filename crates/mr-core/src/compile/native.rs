@@ -212,6 +212,7 @@ pub(super) fn io_of<'a>(
         outputs: (0..node.slots.len()).map(|_| None).collect(),
         extent,
         cells: cells.cloned().unwrap_or_else(|| Cells::whole(extent)),
+        share: None,
         unread: (0..node.slots.len()).map(|p| node.decl.functions[f].leaves_unread(p)).collect(),
         keys_wanted: vec![],
         keys: (0..node.slots.len()).map(|_| None).collect(),

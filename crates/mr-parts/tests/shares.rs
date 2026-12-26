@@ -198,7 +198,8 @@ impl Division for Even {
     }
 }
 
-/// What a call was given: the cells it covers, and the values it reads.
+/// What a call was given: the cells it covers (over items, their own indices in the set), and the
+/// values it reads.
 type Call = (Cells, Vec<u32>);
 
 /// What each call was given.
@@ -217,7 +218,8 @@ impl DynNode for Noting {
     fn call(&mut self, _: usize, io: &mut Io) {
         let v: &Vec<u32> = io.input(0);
         let given: Vec<u32> = if self.1 { v.clone() } else { io.cells.of(v, 1).flatten().copied().collect() };
-        self.0.lock().unwrap().push((io.cells.clone(), v.clone()));
+        let cells = if self.1 { Cells::new(io.items(v.iter()).1.map(|(i, _)| i..i + 1)) } else { io.cells.clone() };
+        self.0.lock().unwrap().push((cells, v.clone()));
         io.put(0, given);
     }
 }
@@ -282,16 +284,17 @@ fn a_node_over_a_grid_covers_the_shares_of_the_algorithm_its_split_names() {
     }
 }
 
-/// The pieces a node over items is given are those of the algorithm the split names.
+/// The pieces a node over items is given are those of the algorithm the split names, each item
+/// with its own index in the whole set, also where a piece is of items far apart.
 #[test]
 fn a_node_over_items_is_given_the_pieces_of_the_algorithm_its_split_names() {
     let ramp = ramp();
     for (by, shares) in WAYS {
         let (seen, words) = noted(by, true);
         assert_eq!(words, ramp, "by {by:?}");
-        let piece = |c: &Cells| -> Vec<u32> { c.of(&ramp, 1).flatten().copied().collect() };
-        let want: Vec<_> = shares([SIZE[0] * SIZE[1], 1], 3).iter().map(piece).collect();
-        assert_eq!(seen.into_iter().map(|s| s.1).collect::<Vec<_>>(), want, "by {by:?}");
+        let piece = |c: Cells| -> Call { (c.clone(), c.of(&ramp, 1).flatten().copied().collect()) };
+        let want: Vec<_> = shares([SIZE[0] * SIZE[1], 1], 3).into_iter().map(piece).collect();
+        assert_eq!(seen, want, "by {by:?}");
     }
 }
 

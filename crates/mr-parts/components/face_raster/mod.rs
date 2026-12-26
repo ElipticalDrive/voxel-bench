@@ -140,8 +140,7 @@ impl Node {
         let cam: &camera::Value = io.input(0);
         let faces: &faces::Value = io.input(1);
         let screen = io.extent;
-        let size = screen[0] as usize * screen[1] as usize;
-        let (values, near) = ray_query::nearest_wins(held, size, faces.iter(), |i, count, face, landed| {
+        let (values, near) = ray_query::nearest_wins(held, io, faces.iter(), |i, count, face, landed| {
             hits(self, i, count, screen, &**cam, face, landed, (held, held))
         });
         io.put::<laid::Value>(0, Arc::new(laid::HitField::of(held.bits(), &values)));

@@ -84,9 +84,8 @@ impl DynNode for Node {
         let cam: &camera::Value = io.input(1);
         let tris = &triangles::input(io, 0);
         let screen = io.extent;
-        let size = screen[0] as usize * screen[1] as usize;
         let held = Held::new(self.held);
-        let (values, near) = ray_query::nearest_wins(held, size, tris.iter(), |i, count, tri, landed| {
+        let (values, near) = ray_query::nearest_wins(held, io, tris.iter(), |i, count, tri, landed| {
             hits(self, i, count, screen, tri, &**cam, landed, (held, held))
         });
         io.put::<laid::Value>(0, Arc::new(laid::HitField::of(held.bits(), &values)));

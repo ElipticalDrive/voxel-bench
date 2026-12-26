@@ -129,6 +129,9 @@ pub struct Io<'a> {
     /// Inputs read at its own index hold the whole grid (one element per index: an index past
     /// a value's end holds the empty element).
     pub cells: crate::Cells,
+    /// For a function over items given a member's piece of a set: which of the set's items those
+    /// are, and how many the set has ([`Io::items`]).
+    pub(crate) share: Option<(crate::Cells, u32)>,
     /// Per output, whether nothing reads what the call writes there ([`Io::wants`]).
     pub(crate) unread: Vec<bool>,
     /// Per output, whether the system asks for its nearest-wins scatter's keys.
@@ -173,6 +176,15 @@ impl Io<'_> {
     /// The same indices, each as one number, the grid's cells counted row by row.
     pub fn indices(&self) -> impl Iterator<Item = u32> + use<> {
         self.cells.runs().to_vec().into_iter().flatten()
+    }
+    /// For a function over items: how many items the set has, and each of `given`, the items the
+    /// call is given of it, in order, with its own index in the set. The call of a member of a
+    /// work group is given a piece of the set; any other all of it.
+    pub fn items<I: ExactSizeIterator>(&self, given: I) -> (u32, impl Iterator<Item = (u32, I::Item)> + use<I>) {
+        let all = given.len() as u32;
+        let (cells, count) = self.share.clone().unwrap_or_else(|| (crate::Cells::from(0..all), all));
+        assert_eq!(cells.len(), given.len(), "a piece holds the items of its share");
+        (count, cells.runs().to_vec().into_iter().flatten().zip(given))
     }
     /// The value on input `i` as the system holds it, if connected.
     pub fn value(&self, i: usize) -> Option<&Value> {

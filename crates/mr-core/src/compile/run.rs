@@ -828,11 +828,14 @@ impl Program {
         let node = &self.plan.nodes[n];
         let mut mates = self.mates.remove(&n).unwrap_or_else(|| members.iter().map(|_| (node.decl.new)(&node.knobs)).collect());
         let function = self.own_fn.get(&(n, f)).copied().unwrap_or(f);
+        // The shares hold together each item of the set once.
+        let items = shares.iter().map(Cells::len).sum::<usize>() as u32;
         let mut ios = vec![];
         for k in 0..members.len() {
             let given = if own.is_empty() { &fitted } else { &cut[k] };
             let cells = matches!(decl.domain, Domain::Grid(_)).then(|| &shares[k]);
             let mut io = io_of(&self.plan, &self.slots, (n, f), (extent, cells), given, (&self.counted.open_calls, &self.feeds));
+            io.share = matches!(decl.domain, Domain::Items { .. }).then(|| (shares[k].clone(), items));
             for (i, slot) in node.bound.iter().enumerate() {
                 let piece = slot.and_then(|s| self.pieces.get(&s)).filter(|p| p.len() == members.len());
                 if let Some(piece) = piece.map(|p| &p[k].1) {

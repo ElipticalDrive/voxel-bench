@@ -985,22 +985,23 @@ pub(crate) fn held_out(k: &Knobs, output: usize) -> u32 {
     PARTS.iter().enumerate().filter(|(_, p)| k.output_holds(output, p.name)).fold(0, |m, (b, _)| m | 1 << b)
 }
 
-/// The hits of a scatter and their distances (infinite for a miss): `landed` of each item (its
-/// index, the item count, the item, a list to fill with the pixel, the distance and the hit of
-/// each pixel it lands on) over `size` pixels, the nearest hit per pixel winning, of equally
-/// near ones the first.
+/// The hits of a scatter and their distances (infinite for a miss): `landed` of each item of
+/// those the call `io` is given (its index in the whole set, the set's item count, the item, a
+/// list to fill with the pixel, the distance and the hit of each pixel it lands on) over the
+/// pixels of the call's grid, the nearest hit per pixel winning, of equally near ones the first.
 pub(crate) fn nearest_wins<S: Members, T>(
     gives: S,
-    size: usize,
+    io: &Io,
     items: impl ExactSizeIterator<Item = T>,
     mut landed: impl FnMut(u32, u32, T, &mut Vec<(u32, f32, Hit<S>)>),
 ) -> (Vec<Hit<S>>, Vec<f32>) {
+    let size = io.extent[0] as usize * io.extent[1] as usize;
     let mut near = vec![f32::INFINITY; size];
     let mut values = vec![Hit::miss(gives); size];
     let mut list = vec![];
-    let count = items.len() as u32;
-    for (i, item) in items.enumerate() {
-        landed(i as u32, count, item, &mut list);
+    let (count, items) = io.items(items);
+    for (i, item) in items {
+        landed(i, count, item, &mut list);
         for (k, t, hit) in list.drain(..) {
             if t < near[k as usize] {
                 (near[k as usize], values[k as usize]) = (t, hit);
