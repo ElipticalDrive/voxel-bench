@@ -169,6 +169,7 @@ pub fn component() -> Component {
             ("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [lighting, occlusion, bounces, coloured_shadows, transparency, media_between_surfaces])),
         ],
         meta: &[("is", "technique")],
+        cases: mr_core::Cases { keeps: crate::edges::camera::AS_ROUNDED.to_vec(), ..Default::default() },
         // Rounding: exact on the CPU without transparency; with it its front-to-back sums in f32
         // differ from the reference's back-to-front ones in f64, a rounding more with each surface
         // and stretch summed: by up to 4 steps, 5 seen with up to 64 surfaces and without textures.

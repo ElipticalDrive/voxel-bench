@@ -53,8 +53,13 @@ const COLOUR: [f32; 3] = [0.25, 0.5, 1.0];
 
 /// The colour seen through the depth `tau` from `origin` among `cells`.
 fn case(name: &'static str, origin: [f32; 3], cells: &[(i32, u16)], tau: f64) -> Known {
-    let camera: camera::Value = Arc::new(Rays(vec![Ray { origin, dir: [1.0, 0.0, 0.0] }]));
-    let query: ray_query::Value = Arc::new(ray_query::Kept(Cells(cells.to_vec())));
+    asked(name, vec![], Ray { origin, dir: [1.0, 0.0, 0.0] }, Arc::new(ray_query::Kept(Cells(cells.to_vec()))), tau)
+}
+
+/// The colour seen through the depth `tau` along `ray` into `query`, at the settings `at` of the
+/// node's knobs.
+fn asked(name: &'static str, at: Vec<(&'static str, &'static str)>, ray: Ray, query: ray_query::Value, tau: f64) -> Known {
+    let camera: camera::Value = Arc::new(Rays(vec![ray]));
     let colours: field::Value<Rgb> = Arc::new(Field { values: vec![Rgb(COLOUR)] });
     let expect = Expect::asked(move |got: &field::Value<Rgb>| {
         let want = COLOUR.map(|c| f64::from(c) * (-tau).exp());
@@ -64,7 +69,7 @@ fn case(name: &'static str, origin: [f32; 3], cells: &[(i32, u16)], tau: f64) ->
     let stretch: medium_stretch::Value = Arc::new(Told);
     let list: transmission::Value = Arc::new([0.0, 1.0, 0.5].map(|share| Transmission { share }).to_vec());
     let inputs = vec![given(colours), given(View { w: 1, h: 1, ..View::EMPTY }), given(camera), given(query), given(stretch), given(list)];
-    Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
+    Known { name, at, frames: vec![Frame { inputs, expect: vec![Some(expect)] }] }
 }
 
 /// The eye of every case but where one says another.
@@ -73,7 +78,13 @@ const EYE: [f32; 3] = [-2.0, 0.5, 0.5];
 /// The answers of a node made for a view asking for media between surfaces (or for no
 /// transparency): the medium around the cells up to the first met, the rest the shading's.
 pub fn answers() -> Vec<Known> {
-    vec![
+    // Rays meeting an edge of cells (or passing just beside it): of the medium around the cells as
+    // much as lies before what is met on the side asked, 128 where nothing is.
+    let edges = ray_query::beside::worked::edges().into_iter().map(|a| {
+        let far = if a.hit.material == 0 { 128.0 } else { f64::from(a.hit.t) };
+        asked(a.name, a.at, a.ray, a.query, far / 8.0)
+    });
+    edges.chain([
         // 5 of the medium around the cells: that of material 1, which stands behind, nothing.
         case("a wall", EYE, &[(3, 1)], 5.0 / 8.0),
         // Nothing met: 128 of it.
@@ -82,7 +93,8 @@ pub fn answers() -> Vec<Known> {
         case("a wall nearer", [1.0, 0.5, 0.5], &[(3, 1)], 2.0 / 8.0),
         case("up to the water", EYE, &[(0, 2), (1, 2), (3, 1)], 2.0 / 8.0),
         case("from within the water", [0.5, 0.5, 0.5], &[(0, 2), (1, 2), (3, 1)], 0.0),
-    ]
+    ])
+    .collect()
 }
 
 /// Those of a node going on through what lets light through, water of material 2 before a wall.

@@ -36,6 +36,7 @@ mr_core::node_type! {
     may_take { stretch: medium_stretch::Value, transmission: transmission::Value }
     gives { colour: field::Value<Rgb> }
     of { colour: [view] }
+    cases { camera::EDGE }
     form: &[MetaField::IS_COMPARED],
 }
 
@@ -141,6 +142,9 @@ pub struct Inputs<'a> {
     pub query: &'a Asked,
     pub stretch: &'a (dyn medium_stretch::Stretches + Send + Sync),
     pub list: &'a [Transmission],
+    /// The camera, and the size of the frame its rays are cast for.
+    pub camera: &'a camera::Value,
+    pub extent: [u32; 2],
 }
 
 /// Runs a node made with the features `f`: per pixel `see(px, colour, ray, inputs)` (the ray the
@@ -154,7 +158,7 @@ pub fn run(io: &mut Io, f: impl Members, see: impl Fn([u32; 2], Rgb, &Ray, &Inpu
         Some((stretch, list)) => {
             let cam: &camera::Value = io.input(CAMERA);
             let query = ray_query::input(io, QUERY);
-            let inputs = Inputs { query: &query, stretch: medium_stretch::open(stretch), list };
+            let inputs = Inputs { query: &query, stretch: medium_stretch::open(stretch), list, camera: cam, extent };
             Field::from_fn(io, |px| see(px, at(px), &cam.ray(px, extent), &inputs))
         }
         None => Field::from_fn(io, at),

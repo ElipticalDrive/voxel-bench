@@ -116,10 +116,15 @@ const NONE: fn(f32, f32, usize) -> Seen = |_, _, _| Seen::CLEAR;
 
 /// Pixel `i` looks along +z from (0.5 + i, 0.5, 0) and meets the hits' i-th first: the colours
 /// without light arriving, and with it.
-fn case([alone, gaining]: [&'static str; 2], look: Look, colours: Vec<[f32; 3]>, gained: Vec<[f32; 3]>) -> [Known; 2] {
+fn case(names: [&'static str; 2], look: Look, colours: Vec<[f32; 3]>, gained: Vec<[f32; 3]>) -> [Known; 2] {
+    case_at(vec![], 0.5, names, look, colours, gained)
+}
+
+/// The same asked at the settings `at` of the node's knobs, pixel 0 looking from `x`.
+fn case_at(at: Vec<(&'static str, &'static str)>, x: f32, [alone, gaining]: [&'static str; 2], look: Look, colours: Vec<[f32; 3]>, gained: Vec<[f32; 3]>) -> [Known; 2] {
     let Look { hits, slabs, lights, told, openness, media } = look;
     let w = hits.len() as u32;
-    let cam: camera::Value = Arc::new(Rays((0..w).map(|i| Ray { origin: [0.5 + i as f32, 0.5, 0.0], dir: [0.0, 0.0, 1.0] }).collect()));
+    let cam: camera::Value = Arc::new(Rays((0..w).map(|i| Ray { origin: [x + i as f32, 0.5, 0.0], dir: [0.0, 0.0, 1.0] }).collect()));
     let query: ray_query::Value = Arc::new(ray_query::Kept(Slabs(slabs)));
     let share: light_share::Value = Arc::new(Told(told));
     let stretch: medium_stretch::Value = Arc::new(Around(media));
@@ -137,7 +142,7 @@ fn case([alone, gaining]: [&'static str; 2], look: Look, colours: Vec<[f32; 3]>,
             given(cam.clone()), given(share.clone()), openness.clone().and_then(given), arriving.and_then(given), given(stretch.clone()), given(query.clone()),
             given(pics.clone()), None, given(numbers.clone()),
         ];
-        Known { name, at: vec![], frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
+        Known { name, at: at.clone(), frames: vec![Frame { inputs, expect: vec![Some(Expect::stored(want))] }] }
     };
     [known(alone, None, colours), known(gaining, Some(Arc::new(AtFaces(SKY.sky))), gained)]
 }
@@ -306,7 +311,24 @@ fn answers_of(through: bool, coloured: bool, between: bool) -> Vec<Known> {
 
 /// The answers of a node made with every feature.
 pub fn answers() -> Vec<Known> {
-    answers_of(true, true, true)
+    answers_of(true, true, true).into_iter().chain(edges()).collect()
+}
+
+/// Of a ray along the edge x = 1 of cells, whose hit point lies on it: a light is seen from x = 1 on
+/// and not before it, so on one side of the edge the face is shaded with it, on the other without:
+/// as cast it is at x = 1. The least step of f32 beside the edge there is one answer, without.
+fn edges() -> Vec<Known> {
+    let (lit, dark) = (([0.4375, 0.15625, 1.375], [0.5, 0.21875, 1.875]), ([0.1875, 0.09375, 0.375], [0.25, 0.15625, 0.875]));
+    let on = ["a hit point on an edge", "a hit point on an edge, light arriving"];
+    let beside = ["a hit point a rounding step beside an edge", "a hit point a rounding step beside an edge, light arriving"];
+    let met = |names, x: f32, kept: [([f32; 3], [f32; 3]); 3]| {
+        [("cast", "0"), ("any", "0"), ("any", "1")].into_iter().zip(kept).flat_map(move |((mode, rank), (alone, gained))| {
+            let told = |p: [f32; 3], _| if p[0] < 1.0 { [0.0; 3] } else { [1.0; 3] };
+            let look = Look { hits: vec![slab(4.0, 5)], slabs: vec![], lights: &LIGHTS[..1], told, openness: None, media: NONE };
+            case_at(vec![("edge", mode), ("rank", rank)], x, names, look, vec![alone], vec![gained])
+        })
+    };
+    met(on, 1.0, [lit, lit, dark]).chain(met(beside, 1.0f32.next_down(), [dark; 3])).collect()
 }
 
 /// Those of a node made without coloured shadows: a share is one number.

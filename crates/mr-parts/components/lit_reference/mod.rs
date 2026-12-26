@@ -11,12 +11,14 @@
 //! behind the first passes the media between it and the one before, as the node giving them says
 //! (`lit_shading::Behind::arrives`). With the feature `textures` (pictures fed on the port `pictures`) the
 //! material's colour is the texel at the place on the side hit where its material has a picture
-//! there. Without the feature `lighting` a surface is its material's colour, a miss black.
+//! there. Without the feature `lighting` a surface is its material's colour, a miss black. Where the
+//! pixel's ray meets an edge of cells exactly (the corner case [`EDGE`]) the hit point lies on it, and
+//! what is asked there is asked on the side the ray is cast, or on any.
 mod known;
 
 use crate::edges::{
     arriving_light::{Arriving, Bounced},
-    camera::Camera,
+    camera::{Camera, EDGE},
     light_share::{self, Coloured, Shares},
     medium_stretch::{Between, Stretches},
     ray_query::{self, Behind, Full, Hit, Orientation, RayQuery, Set, panes::{layers, layers_knob, through}},
@@ -26,6 +28,8 @@ use crate::edges::{
 };
 use crate::image::Rgb;
 use crate::nodes::lit_shading::{self, Asks, Inputs};
+use crate::sides::{Plane, Turned, allowed, distinct, reached};
+use crate::through::Through;
 use mr_core::{Component, DynNode, Io, Members, Ray};
 
 /// The node: the most surfaces met along one ray, how far the camera's is followed, how strong a
@@ -37,6 +41,9 @@ pub struct Node {
     faintest: f32,
     media: Option<f32>,
     features: mr_core::Chosen<holds::Features>,
+    /// Whether a ray meeting an edge exactly is answered on any side of it, else as it is cast.
+    any_side: bool,
+    rank: usize,
 }
 
 /// What every surface of a pixel is shaded from: the pixel, the world's materials, what lights it
@@ -46,9 +53,30 @@ struct Around<'a, 'b, L: ?Sized, O: ?Sized, A: ?Sized> {
     list: &'a [materials::Material],
     asks: Option<&'b Asks<'a, L, O, A>>,
     seen: materials::Seen<'a>,
+    /// The side of the edge met exactly on which everything is asked, else as the ray is cast.
+    side: Option<&'b Turned<'b>>,
+}
+
+/// The plane of the cell grid in which `ray` met `h`, a face of a cell; none where it met no such.
+fn face_met(h: &Hit<Full>, ray: &Ray) -> Option<Plane> {
+    let n = h.part::<Orientation>();
+    let a = n.iter().position(|x| x.abs() == 1.0)?;
+    let plane = (a, h.cell[a] + i32::from(n[a] > 0.0));
+    (reached(ray, plane) == h.t).then_some(plane)
 }
 
 impl Node {
+    /// What `see` makes of a pixel on a side of the edges its ray meets (none: as it is cast), its
+    /// first hit `first` along it: as it is cast, or where that is left free on any side, `through`
+    /// the ray without rounding.
+    fn on_each_side(&self, first: f32, through: impl Fn() -> Option<Through>, see: impl Fn(Option<&Turned>) -> Rgb) -> Rgb {
+        let cast = see(None);
+        let free = if self.any_side && self.features.holds::<Lighted>() { through() } else { None };
+        let Some(through) = free.filter(|t| t.meets_an_edge(first + 1.0)) else { return cast };
+        let answers = allowed(vec![cast], Turned::each(&through).map(|side| vec![see(Some(&side))]), distinct);
+        ray_query::ranked(&answers, self.rank).unwrap_or(cast)
+    }
+
     /// The colour of one surface, hit `h` met along `ray`: a miss shows the sky; else the light of
     /// the sky's side, as far as the sky is open there, and of each light, its share seen from the
     /// hit point; and the light arriving there from other surfaces, the sky then taken as open.
@@ -62,6 +90,7 @@ impl Node {
         }
         let (n, c) = (h.part::<Orientation>(), a.seen.surface(h, a.list));
         let p = direct::point(direct::at(ray, h.t), n);
+        let p = a.side.zip(face_met(h, ray)).map_or(p, |(side, plane)| side.beside(plane, p));
         let lit = |open| direct::lit(c, n, asks.sky, open, asks.lights, p, self.faintest, |which, _, _| light_share::per_colour(asks.share, asks.coloured, p, which, a.px));
         match (asks.arriving, asks.openness) {
             (Some(others), _) => {
@@ -104,10 +133,12 @@ pub fn colour<
 ) -> Rgb {
     let panes = query.and_then(|q| lit_shading::panes(q, transmission, seen.textures(), node.layers));
     let asks = Asks::of(l, ls, share, f.holds::<Coloured>(), openness, arriving);
-    let a = Around { px, list, asks: asks.as_ref(), seen };
     let first: &Ray = &cam.ray(px, extent);
     let media = lit_shading::between(stretch, node.media, first, px);
-    through(h, first, panes.as_ref(), |gone| node.far - gone, |met, i, c| media.as_ref().map_or(c, |m| m.arrives(met, i, c)), |h, ray| node.surface(h, ray, &a))
+    node.on_each_side(h.t, || cam.exact(px, extent), |side| {
+        let a = Around { px, list, asks: asks.as_ref(), seen, side };
+        through(h, first, panes.as_ref(), |gone| node.far - gone, |met, i, c| media.as_ref().map_or(c, |m| m.arrives(met, i, c)), |h, ray| node.surface(h, ray, &a))
+    })
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, N: Openness, A: Arriving, M: Stretches, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: Option<&Lights>, ls: Option<&lights::Value>, cam: &C, share: Option<&L>,
@@ -118,10 +149,12 @@ materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, N: 
 impl DynNode for Node {
     fn call(&mut self, _: usize, io: &mut Io) {
         lit_shading::run(io, self.features, |px, h, ray, i: &Inputs| {
-            let a = Around { px, list: i.list, asks: i.asks.as_ref(), seen: i.seen };
             let media = i.media(self.media, ray, px);
             let arrives = |met: &[_], i, c| media.as_ref().map_or(c, |m| m.arrives(met, i, c));
-            through::<_, Behind, _, _>(h, ray, i.panes(self.layers).as_ref(), |gone| self.far - gone, arrives, |h, ray| self.surface(h, ray, &a))
+            self.on_each_side(h.t, || i.camera.exact(px, i.extent), |side| {
+                let a = Around { px, list: i.list, asks: i.asks.as_ref(), seen: i.seen, side };
+                through::<_, Behind, _, _>(h, ray, i.panes(self.layers).as_ref(), |gone| self.far - gone, arrives, |h, ray| self.surface(h, ray, &a))
+            })
         });
     }
 }
@@ -132,16 +165,17 @@ pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: lit_shading::ports(),
         outputs: vec![lit_shading::colour()],
-        knobs: vec![layers_knob()],
+        knobs: vec![layers_knob(), EDGE.knob(), ray_query::rank_knob()],
         functions: vec![lit_shading::function(vec!["scalar"])],
         code: vec![("scalar", materials::seen_code!([ray_query::holdings_code] ("colour", "hits", "query"); []; [lighting, occlusion, bounces, coloured_shadows, transparency, media_between_surfaces]))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
+        cases: mr_core::Cases { covers: vec![mr_core::Covers::of(EDGE)], rank: Some(ray_query::RANK), ..Default::default() },
         ..Component::new(
             "Reference: per surface the material's colour times the side's light, plus per light times its strength, n . toward and the share of it seen from the hit point, as the node giving the shares says, plus (with bounces) times the light arriving there from other surfaces, else (with occlusion) the side's light dimmed by how open the sky is there, as the nodes giving them say; sky on a miss; without lighting the material's colour, black on a miss; with transparency the surfaces met composited back to front in f64.",
             mr_core::node_maker(|k| {
                 let features = mr_core::made_with::<holds::Features>(k);
-                Box::new(Node { layers: layers(k), far: lit_shading::far(k, features), faintest: lights::faintest(k), media: lit_shading::media(k, features), features })
+                Box::new(Node { layers: layers(k), far: lit_shading::far(k, features), faintest: lights::faintest(k), media: lit_shading::media(k, features), features, any_side: k.get("edge") > 0.0, rank: k.get("rank") as usize })
             }),
         )
     })

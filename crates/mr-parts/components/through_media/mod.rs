@@ -141,6 +141,7 @@ pub fn component() -> Component {
         functions: vec![medium::function(vec!["scalar", "wgsl"])],
         code: vec![("wgsl", WGSL), ("scalar", crate::featured::featured_code!("through"; [media]))],
         meta: &[("is", "technique")],
+        cases: mr_core::Cases { keeps: crate::edges::camera::AS_ROUNDED.to_vec(), ..Default::default() },
         // Its sums from the eye on in f32, the reference's towards it in f64: the more stretches,
         // the further, so most where the view has no media between surfaces and it sees them all.
         loss: mr_core::Loss::Rounding(&[("cpu", 5), ("gpu", 5)]),

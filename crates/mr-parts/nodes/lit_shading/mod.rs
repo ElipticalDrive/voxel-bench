@@ -62,6 +62,7 @@ mr_core::node_type! {
     same { [hits, query] }
     gives { colour: field::Value<Rgb> }
     of { colour: [view] }
+    cases { camera::EDGE }
     form: &[MetaField::IS_COMPARED],
 }
 
@@ -220,6 +221,9 @@ pub struct Inputs<'a> {
     pub asks: Option<Dynamic<'a>>,
     /// The pictures as the node's features chose (`materials::Seen`).
     pub seen: Seen<'a>,
+    /// The camera, and the size of the frame its rays are cast for.
+    pub camera: &'a camera::Value,
+    pub extent: [u32; 2],
     /// Only with transparency: the query asked behind a surface and the light the materials let
     /// through ([`Inputs::panes`]).
     behind: Option<(&'a Asked, &'a transmission::Value)>,
@@ -257,8 +261,8 @@ pub fn run(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<Held>, &R
         arriving: io.input_if::<arriving_light::Value>(ARRIVING).map(arriving_light::open),
     });
     let stretch = io.input_if::<medium_stretch::Value>(STRETCH).filter(|_| f.holds::<Between>()).map(medium_stretch::open);
-    let inputs = Inputs { list, asks, seen: Seen::read(io, &f, PICTURES), behind, stretch };
     let extent = io.extent;
+    let inputs = Inputs { list, asks, seen: Seen::read(io, &f, PICTURES), camera: cam, extent, behind, stretch };
     let w = extent[0] as usize;
     let at = |px: [u32; 2]| hits.get(px[1] as usize * w + px[0] as usize);
     let out = Field::from_fn(io, |px| shade(px, &at(px), &cam.ray(px, extent), &inputs));
