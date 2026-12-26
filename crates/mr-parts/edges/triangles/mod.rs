@@ -281,11 +281,14 @@ pub fn weights(corners: [[f32; 3]; 3], o: [f32; 3], d: [f32; 3]) -> [f32; 2] {
 
 /// The loss of a triangle query meeting triangles in `f32` against the references' `f64`
 /// (`triangle_walk`, `triangle_rays`): the distance divided out in `f32` ([`meet::meet`] or
-/// another order of `f32` operations; its error grows as the ray grazes the plane, the divisor
-/// small) and the orientation from the corners subtracted, crossed and normalised in `f32`
+/// another order of `f32` operations) and the orientation from the corners subtracted, crossed and normalised in `f32`
 /// ([`orientation32`]), each against one rounding of the `f64` answer. Which triangle is met
-/// is decided exactly ([`sides`]), so every difference is of rounding: up to 1291 steps of the
-/// distance on a CPU, 1640 on a GPU, where the ray grazes (the largest seen).
+/// is decided exactly ([`sides`]), so every difference is of rounding, but which of triangles in one
+/// plane to within it is nearest. The distance is off by a few rounding steps of the triangle's
+/// size and its distance from the ray's start, over the cosine the ray meets it at, however
+/// near the start it is met: in steps of its own the more the nearer, without limit. So this is
+/// no limit but the largest seen: 1291 steps on a CPU, 1640 on a GPU, of a triangle some 13 cells
+/// across met 0.005 cells from the start.
 pub(crate) const LOSS: mr_core::Loss = mr_core::Loss::Rounding(&[("cpu", 1291), ("gpu", 1640)]);
 
 /// Where a ray passes a triangle's edges, exactly, for any finite `f32` corners and ray: the

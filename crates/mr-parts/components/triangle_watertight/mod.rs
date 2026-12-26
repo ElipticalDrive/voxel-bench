@@ -265,7 +265,7 @@ pub fn component() -> Component {
         ],
         code: vec![("wgsl", WGSL), ("scalar", concat!(module_path!(), "::{query}"))],
         meta: &[("is", "technique")],
-        // Rounding as the other triangle queries' (`triangles::LOSS`): where the ray grazes, its
+        // Rounding as the other triangle queries' (`triangles::LOSS`): its
         // distance off by up to 331 steps, the weights (`triangles::weights`, theirs) by up to
         // 993: the largest difference seen, on the CPU and on llvmpipe, the weights compared.
         loss: mr_core::Loss::Rounding(&[("cpu", 993), ("gpu", 993)]),
