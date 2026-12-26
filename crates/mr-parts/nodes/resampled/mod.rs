@@ -11,6 +11,7 @@ mr_core::node_type! {
     takes { colour: field::Value<Rgb>, from: camera_data::View, to: camera_data::View }
     same { [colour, from] }
     gives { colour: field::Value<Rgb> }
+    of { colour: [to] }
     form: &[MetaField::IS_COMPARED],
 }
 

@@ -20,6 +20,7 @@ mr_core::node_type! {
     takes { hits: laid::Value, view: camera_data::View, materials: materials::Value, sky: sky::Lights }
     may_take { pictures: pictures::Value, levels: levels::Value }
     gives { colour: field::Value<Rgb> }
+    of { colour: [view] }
     form: &[MetaField::IS_COMPARED],
 }
 

@@ -16,5 +16,6 @@ mr_core::node_type! {
     DistanceTone: "Maps a view's colours to shown ones, led by each pixel's hit beside its colour.";
     takes { colour: field::Value<Rgb>, hits: ray_query::laid::Value, view: camera_data::View }
     gives { colour: field::Value<Rgb> }
+    of { colour: [view] }
     form: &[MetaField::IS_COMPARED, EFFECT],
 }

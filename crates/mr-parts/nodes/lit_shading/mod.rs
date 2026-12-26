@@ -55,6 +55,7 @@ mr_core::node_type! {
     }
     same { [hits, query] }
     gives { colour: field::Value<Rgb> }
+    of { colour: [view] }
     form: &[MetaField::IS_COMPARED],
 }
 

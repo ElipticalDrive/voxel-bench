@@ -23,5 +23,6 @@ mr_core::node_type! {
     ColourHistory: "Blends a view's colours with those given the frame before, pixel by pixel.";
     takes { colour: field::Value<Rgb>, last: field::Value<Rgb>, view: camera_data::View }
     gives { colour: field::Value<Rgb> }
+    of { colour: [view] }
     form: &[MetaField::IS_COMPARED, REJECTION],
 }

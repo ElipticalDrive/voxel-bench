@@ -28,5 +28,6 @@ mr_core::node_type! {
     }
     before { last_hits: hits, last_camera: camera }
     gives { colour: field::Value<Rgb> }
+    of { colour: [view] }
     form: &[MetaField::IS_COMPARED],
 }

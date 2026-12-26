@@ -15,5 +15,6 @@ mr_core::node_type! {
     Tone: "Maps a view's colours to shown ones.";
     takes { colour: field::Value<Rgb>, view: camera_data::View }
     gives { colour: field::Value<Rgb> }
+    of { colour: [view] }
     form: &[MetaField::IS_COMPARED, EFFECT],
 }

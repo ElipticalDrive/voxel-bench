@@ -47,6 +47,7 @@ mr_core::node_type! {
     }
     may_take { share: light_share::Value }
     gives { colour: field::Value<Rgb> }
+    of { colour: [view] }
     form: &[MetaField::IS_COMPARED, MEDIUM],
 }
 
