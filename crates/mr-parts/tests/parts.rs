@@ -2254,10 +2254,12 @@ fn technique(has: impl Fn(&Component) -> bool) -> Option<Component> {
     of.into_iter().find(|(_, c, m)| *m == Some(mr_core::Meaning::Compared) && has(c)).map(|(_, c, _)| c)
 }
 
-/// A technique of the library reading a part only with a feature, changed by `change`.
+/// A technique of the library reading a part only with a feature, changed by `change`; it states no
+/// rounding, which may be one without a feature the change takes away.
 fn reading_with(change: impl FnOnce(&mut Component)) -> Component {
     let with = |p: &Port| p.reads.iter().any(|(_, f)| f.is_some());
     let mut c = technique(|c| c.inputs.iter().any(with)).expect("a part read only with a feature");
+    c.loss = mr_core::Loss::Design;
     change(&mut c);
     c
 }
