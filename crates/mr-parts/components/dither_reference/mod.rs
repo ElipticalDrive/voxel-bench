@@ -26,7 +26,7 @@ pub type Is<'s> = crate::nodes::quantised::Quantised<'s>;
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb8>("colour")],
+        outputs: vec![field::port::<Rgb8>("colour").carries("colour")],
         functions: vec![FnDecl { apis: vec!["scalar"], ..field::map::function("dithered", &camera_data::PIXELS) }],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),

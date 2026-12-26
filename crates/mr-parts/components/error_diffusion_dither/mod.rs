@@ -68,7 +68,7 @@ pub type Is<'s> = crate::nodes::quantised::Quantised<'s>;
 pub fn component() -> Component {
     Component {
         inputs: vec![field::port::<Rgb>("colour"), camera_data::port("view")],
-        outputs: vec![field::port::<Rgb8>("colour")],
+        outputs: vec![field::port::<Rgb8>("colour").carries("colour")],
         // Once a run, not over the grid: a grid's cells are split, and each piece would start
         // without the errors of the cells before it.
         functions: vec![FnDecl {

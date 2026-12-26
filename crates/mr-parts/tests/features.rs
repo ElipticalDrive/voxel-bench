@@ -1876,6 +1876,30 @@ fn every_feature_declared_can_be_on() {
     assert!(never.is_empty(), "{never:#?}");
 }
 
+/// Every component giving a kind of information a feature concerns, and reading that kind, says which
+/// input's its output carries on: else a view asking that feature of what is read is refused behind
+/// it, though the component hands it on.
+#[test]
+fn what_hands_on_a_kind_of_information_says_so() {
+    let lib = mr_parts::library();
+    let kinds: Vec<Kind> = mr_core::features::declared(&lib).values().flat_map(|f| f.concerns).copied().collect();
+    let (mut silent, mut handing) = (vec![], 0);
+    for (name, c) in lib.components() {
+        let c = c();
+        let holds = |p: &Port, k: &Kind| p.category.is_some_and(|c| c.carries(k));
+        for out in &c.outputs {
+            let read = |k: &&Kind| holds(out, k) && c.inputs.iter().any(|i| holds(i, k));
+            if kinds.iter().any(|k| read(&k)) {
+                handing += 1;
+                if out.carries.is_empty() {
+                    silent.push(format!("{name}.{}", out.name));
+                }
+            }
+        }
+    }
+    assert!(handing > 0 && silent.is_empty(), "of {handing}: {silent:#?}");
+}
+
 /// `glimmers` reduced to `x` and `glow`, whose code holding words forgot `shine`: it reads `x`
 /// alone, where its native object adds `glow` with `shine`.
 fn dim() -> Component {
