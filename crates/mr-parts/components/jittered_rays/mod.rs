@@ -12,11 +12,12 @@
 //! edges; only with `grid` odd and the middle sub-pixel drawn is a frame exact. Scalar only, as
 //! its pattern `pixel_rays`.
 use crate::edges::{
-    camera::{self, Camera, Cast, exact},
+    camera::{self, Camera, Cast},
     camera_data,
     field,
     ray_query::{self, Finds, Hit, Members, laid},
 };
+use crate::through::Through;
 use mr_core::{Access, Component, Domain, DynNode, Extent, FnDecl, Io, KnobDecl, Out, Read, Samplings, Vec3, Write};
 use crate::random::{self, hash};
 
@@ -81,7 +82,7 @@ impl<C: Camera> Camera for Moved<C> {
         let at = self.cam.pixel(p, self.finer([0; 2], screen).1)?;
         Some([0, 1].map(|a| (at[a] - self.jitter[a] as f32) / self.grid as f32))
     }
-    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<exact::Through> {
+    fn exact(&self, px: [u32; 2], screen: [u32; 2]) -> Option<Through> {
         let (px, screen) = self.finer(px, screen);
         self.cam.exact(px, screen)
     }
