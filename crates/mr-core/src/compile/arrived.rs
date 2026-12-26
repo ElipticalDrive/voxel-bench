@@ -103,10 +103,14 @@ pub(super) fn far_after(plan: &Plan, far: &[FarOpen], arriving: &[Arriving]) -> 
     after
 }
 
-/// What reads late a grid whose size only the far run writing it knows, as it ran
-/// ([`crate::far::Run::sized_there`]): run after it, so fitted to the size the grid has now. Each
-/// the later call, the earlier, and why it is refused where the run waits for the reader.
-pub(super) fn sized_after(plan: &Plan, given: Given, hands_on: &HashSet<usize>) -> Vec<(Call, Call, Invalid)> {
+/// What reads a grid late runs after what makes its size, so fitted to the size the grid has now
+/// ([`super::Program::fit_late`]), whatever order they are declared in. Each the later call, the
+/// earlier, and why it is refused where the earlier waits for the later: of a grid whose size only
+/// the far run writing it knows, as it ran ([`crate::far::Run::sized_there`]). Of any other, its
+/// size made of the reader, that of the run before is the one it is fitted to: no refusal. Those
+/// come in the order of the readers' names, so that where two exclude each other the first by
+/// name stands.
+pub(super) fn sized_after(plan: &Plan, given: Given, hands_on: &HashSet<usize>) -> Vec<(Call, Call, Option<Invalid>)> {
     let mut after = vec![];
     for run in given.far_runs() {
         let Some(n) = plan.nodes.iter().position(|x| x.id == run.node()) else { continue };
@@ -125,12 +129,35 @@ pub(super) fn sized_after(plan: &Plan, given: Given, hands_on: &HashSet<usize>) 
                         run.machine()
                     ));
                     let reads = (0..node.decl.functions.len()).filter(|&f| node.decl.functions[f].reads_input(i));
-                    after.extend(reads.map(|f| ((m, f), (n, 0), why.clone())));
+                    after.extend(reads.map(|f| ((m, f), (n, 0), Some(why.clone()))));
                 }
             }
         }
     }
+    let mut readers: Vec<usize> = (0..plan.nodes.len()).collect();
+    readers.sort_by_key(|&m| &plan.nodes[m].id);
+    for m in readers {
+        let node = &plan.nodes[m];
+        for (i, l) in node.bound.iter().enumerate() {
+            let late = l.filter(|l| plan.late.contains_key(l));
+            let Some(size) = late.and_then(|l| size_of(plan, plan.handed_from(l, hands_on))) else { continue };
+            let reads = (0..node.decl.functions.len()).filter(|&f| node.decl.functions[f].reads_input(i));
+            after.extend(reads.filter(|&f| (m, f) != size).map(|f| ((m, f), size, None)));
+        }
+    }
     after
+}
+
+/// The function writing, in the same run, the value the grid in `slot` has its size of, where its
+/// writer states it from one.
+fn size_of(plan: &Plan, slot: usize) -> Option<Call> {
+    let &(p, g) = plan.writer.get(&slot)?;
+    let port = plan.nodes[p].slots.iter().position(|&s| s == slot)?;
+    let size = plan.nodes[p].decl.functions[g].grid_written(port)?;
+    let from = plan.nodes[p].bound[size.input()?]?;
+    // One read late is there as the run begins.
+    let late = plan.late.contains_key(plan.copies.get(&from).unwrap_or(&from));
+    plan.writer.get(&from).filter(|_| !late).copied()
 }
 
 /// For each output of an arriving node carrying open functions: the nodes they are made over

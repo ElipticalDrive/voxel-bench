@@ -123,21 +123,21 @@ impl Program {
         }
     }
 
-    /// Whether function `f` of node `n`, or one compiled into it, reads a late slot starting as a
-    /// value one of `calls` writes (or that may: its grid is stated by what one of them writes):
-    /// it is given that value before it runs, so it runs in no batch with them.
-    pub(super) fn starts_by(&mut self, calls: &[Call], n: usize, f: usize) -> bool {
+    /// Whether what a late slot function `f` of node `n`, or one compiled into it, reads holds as it
+    /// runs hangs on what one of `calls` writes: the size of its grid, or the value it starts as.
+    /// It is fitted before it runs ([`Program::fit_late`]), so it runs in no batch with them.
+    pub(super) fn fitted_by(&mut self, calls: &[Call], n: usize, f: usize) -> bool {
         self.compiled_together(n, f).into_iter().any(|(m, g)| {
             (0..self.plan.nodes[m].bound.len()).any(|i| {
-                let (Some(from), Some(l)) = (self.plan.start_of(m, i), self.late_read(m, g, i)) else { return false };
+                let Some(l) = self.late_read(m, g, i) else { return false };
                 let of_calls = |slot: usize| calls.iter().any(|&(p, h)| written(&self.plan.nodes[p], h).contains(&slot));
-                if !of_calls(from) {
-                    return false;
-                }
                 if let LateGrid::Stated(p, e) = self.late_grid(m, g, i)
                     && e.input().and_then(|i| self.plan.nodes[p].bound[i]).is_some_and(of_calls)
                 {
                     return true;
+                }
+                if !self.plan.start_of(m, i).is_some_and(of_calls) {
+                    return false;
                 }
                 let now = self.late_extent(m, g, i);
                 !self.fits(m, i, l, now)

@@ -1481,6 +1481,85 @@ fn a_grid_written_whole_by_one_call_is_fitted_where_it_is_read_late() {
     assert_eq!([runs(2.0), runs(4.0)], [[300, 321], [500, 535]]);
 }
 
+/// How many numbers the set it reads holds.
+fn length() -> Component {
+    struct Length;
+    impl DynNode for Length {
+        fn call(&mut self, _: usize, io: &mut Io) {
+            io.put(0, io.input::<Set>(0).len() as u32);
+        }
+    }
+    let mut c = component(true, num("out"));
+    c.inputs = vec![set_port("in")];
+    Component { new: crate::node_maker(|_| Box::new(Length)), ..c }
+}
+
+/// The order nodes are declared in changes no value of a grid read late by what does not read its
+/// size: it is fitted to this run's, made before it, but where the size is made of the reader. So
+/// too where of two such readers each makes the size of the grid the other reads.
+#[test]
+fn the_order_of_declaration_does_not_decide_what_a_late_grid_is_fitted_to() {
+    let mut lib = grids();
+    lib.components_mut().push(("length", crate::component_maker(length)));
+    lib.components_mut().push(("grows", crate::component_maker(|| {
+        struct Grows;
+        impl DynNode for Grows {
+            fn call(&mut self, _: usize, io: &mut Io) {
+                io.put(0, (2 * io.input::<Set>(0).len() as u32 + 1) % 11);
+            }
+        }
+        Component { new: crate::node_maker(|_| Box::new(Grows)), ..length() }
+    })));
+    // Per structure its nodes, and the edges: from, to, whether late.
+    type Drawn = (&'static [(&'static str, &'static str)], &'static [(&'static str, &'static str, &'static str, bool)]);
+    let stated: Drawn = (
+        &[("size", "knobbed"), ("grid", "sevens"), ("seen", "length")],
+        &[("size", "grid", "size", false), ("grid", "seen", "in", true)],
+    );
+    let of_reader: Drawn = (
+        &[("grid", "sevens"), ("seen", "grows")],
+        &[("seen", "grid", "size", false), ("grid", "seen", "in", true)],
+    );
+    let crossed: Drawn = (
+        &[("a", "sevens"), ("b", "sevens"), ("seen", "grows"), ("other", "grows")],
+        &[("other", "a", "size", false), ("a", "seen", "in", true), ("seen", "b", "size", false), ("b", "other", "in", true)],
+    );
+    let given = |(nodes, edges): Drawn, turned: usize, back: bool| -> Vec<u32> {
+        let structure = built(|s| {
+            let mut order = nodes.to_vec();
+            order.rotate_left(turned);
+            if back {
+                order.reverse();
+            }
+            let made: HashMap<&str, _> = order.into_iter().map(|(id, c)| (id, s.node(c).named(id))).collect();
+            for (from, to, port, late) in edges {
+                let e = made[to].read(port, made[from].out("out"));
+                if *late {
+                    e.late();
+                }
+            }
+            s.output(made["seen"].out("out")).named("o");
+        });
+        let mut p = Program::compile(&structure, &lib).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut run = |k: u32| {
+            if nodes[0].0 == "size" {
+                p.set_knob("size", "k", k.into()).unwrap();
+            }
+            p.next_values().unwrap()[0].words[0]
+        };
+        [2, 2, 4, 1, 1, 6, 3].map(&mut run).to_vec()
+    };
+    assert_eq!(given(stated, 0, false), [3, 3, 5, 2, 2, 7, 4]);
+    for (name, drawn) in [("stated", stated), ("of its reader", of_reader), ("crossed", crossed)] {
+        let first = given(drawn, 0, false);
+        for turned in 0..drawn.0.len() {
+            for back in [false, true] {
+                assert_eq!(given(drawn, turned, back), first, "{name}, turned by {turned}, back: {back}");
+            }
+        }
+    }
+}
+
 /// Open functions giving the sum of the set they read, those handed on by open functions
 /// calling them, and what open functions give.
 type Opened = std::sync::Arc<dyn Fn() -> u32 + Send + Sync>;

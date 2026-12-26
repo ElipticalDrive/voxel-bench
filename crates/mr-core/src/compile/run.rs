@@ -477,7 +477,7 @@ impl Program {
                 let mut calls = vec![(n, f)];
                 while i < span.end {
                     let (m, g) = self.schedule[i];
-                    if self.batch_engine(m, g) == Some(e) && self.runs_beside(&calls, m) && !self.starts_by(&calls, m, g) {
+                    if self.batch_engine(m, g) == Some(e) && self.runs_beside(&calls, m) && !self.fitted_by(&calls, m, g) {
                         calls.push((m, g));
                     } else if !self.compiled_in(m, g) {
                         break;

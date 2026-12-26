@@ -43,19 +43,19 @@ fn reach(from: &[usize], links: &Links) -> HashSet<usize> {
     seen
 }
 
-/// Orders every function after what it reads (see the module's documentation) and as
-/// `given_after` says (the later call, the earlier), then as `sized_after` does, each refused as
-/// it says where the earlier waits for the later. Each iterated edge closes a cycle: its body
-/// (every function on a path from a reader of the input it binds to the writer of its value);
-/// bodies sharing a function, directly or through others, are one block, which runs after
-/// everything any of it depends on and before everything depending on any of it. Returns the
-/// order and each block with its edges, and what is refused. Of the nodes `unsure`, an input is
-/// not known.
+/// Orders every function after what it reads (see the module's documentation) and as `given_after`
+/// says (the later call, the earlier), then as `sized_after` does, one after the other: where the
+/// earlier waits for the later by then, it is refused as it says, or left where it says nothing.
+/// Each iterated edge closes a cycle: its body (every function on a path from a reader of the input
+/// it binds to the writer of its value); bodies sharing a function, directly or through others, are
+/// one block, which runs after everything any of it depends on and before everything depending on
+/// any of it. Returns the order and each block with its edges, and what is refused. Of the nodes
+/// `unsure`, an input is not known.
 pub(super) fn order(
     plan: &Plan,
     iterated: &[Iterated],
     given_after: &[(Call, Call)],
-    sized_after: Vec<(Call, Call, Invalid)>,
+    sized_after: Vec<(Call, Call, Option<Invalid>)>,
     unsure: &HashSet<usize>,
 ) -> (Ordered, Vec<Invalid>) {
     let ids: Vec<Call> = plan
@@ -93,11 +93,16 @@ pub(super) fn order(
             let i = index[&c];
             blocks.iter().find(|b| b.0.contains(&i)).map_or_else(|| HashSet::from([i]), |b| b.0.clone())
         };
-        let (later, earlier) = (with(later), with(earlier));
+        // Of one block, the two alone.
+        let alone = |c: Call| HashSet::from([index[&c]]);
+        let (later, earlier) = match (with(later), with(earlier)) {
+            (a, b) if a == b && why.is_none() => (alone(later), alone(earlier)),
+            blocks => blocks,
+        };
         if reach(&earlier.iter().copied().collect::<Vec<_>>(), &after).is_disjoint(&later) {
             later.iter().for_each(|&i| after[i].extend(&earlier));
         } else {
-            errors.push(why);
+            errors.extend(why);
         }
     }
     for deps in &mut after {

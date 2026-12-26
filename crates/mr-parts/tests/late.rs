@@ -460,6 +460,49 @@ fn a_late_input_starts_as_the_value_it_states() {
     }
 }
 
+/// A grid read late by what does not read its size is fitted to this run's size, made before it,
+/// wherever the nodes run: on a GPU it is made in a batch before the reader's. Declared in either
+/// order, one of another size than the run before's is empty.
+#[test]
+fn a_late_grid_is_fitted_to_a_size_made_on_a_device_in_the_same_run() {
+    let lib = starting();
+    for (gpu, back) in [(false, false), (false, true), (true, false), (true, true)] {
+        let g = built(|s| {
+            let unit = gpu.then(|| s.unit(&["gpu"]));
+            let node = |component: &str, id: &str| mr_testing::placed(s.node(component).named(id), unit);
+            let sized = |id: &str, w: i32, h: i32| s.node("sized").named(id).knob("w", w).knob("h", h);
+            let (two, z, none) = (sized("two", 2, 1), sized("z", 4, 4), sized("none", 0, 0));
+            let (four, ones) = (sized("four", 2, 2), sized("ones", 1, 1));
+            // `size`, two words, is what `z` gives, made where the grid is.
+            let mut made = if back { ["seen", "size"] } else { ["size", "seen"] }.map(|id| node("tens_undeclared", id));
+            if back {
+                made.reverse();
+            }
+            let ([size, seen], grid) = (made, node("ramp", "grid"));
+            size.read("size", two.out("size"));
+            size.read("x", z.out("size"));
+            size.read("last", none.out("size"));
+            grid.read("size", size.out("out"));
+            seen.read("size", four.out("size"));
+            seen.read("x", ones.out("size"));
+            seen.read("last", grid.out("out")).late();
+            s.output(seen.out("out")).named("seen");
+        });
+        let said = format!("gpu {gpu}, back {back}");
+        let Some(mut p) = mr_testing::made(&g, &lib, options(true)) else {
+            eprintln!("SKIPPED: {said}");
+            continue;
+        };
+        // Ten times what it reads late, plus 1, 1, 0, 0: the ramp's 3, 10, 17, 24, or nothing.
+        let mut run = |w: u32| {
+            p.set_knob("z", "w", f64::from(w)).unwrap();
+            mr_testing::stored_words(&mut p)["seen"].clone()
+        };
+        let (none, ramp) = ([1, 1, 0, 0], [31, 101, 170, 240]);
+        assert_eq!([4, 4, 3, 3, 5, 4, 4].map(&mut run), [none, ramp, none, ramp, none, none, ramp], "{said}");
+    }
+}
+
 /// A port of numbers, each a word: native only.
 fn numbers(name: &'static str) -> mr_core::Port {
     mr_core::Port::of::<Vec<u32>>(name).stored(mr_core::Stored {
