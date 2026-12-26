@@ -243,28 +243,25 @@ pub fn run(io: &mut Io, f: impl Members, shade: impl Fn([u32; 2], &Hit<Held>, &R
 /// Front to back along the camera's ray: the colour `shade(hit, ray)` gives each surface met
 /// (the sky on a miss), each weighted by the share of light let through by the surfaces before
 /// it and by the share it does not let through itself ([`Panes::share`]), the next found behind each
-/// letting light through ([`Panes::behind`]), until a surface lets nothing through, the sky, or
+/// letting light through ([`Panes::each`]), until a surface lets nothing through, the sky, or
 /// `panes.layers` surfaces were met; the light let through the last of those is lost. With `media`
 /// what lies behind the first surface is seen through the media between it and the first. Each step
 /// an f32 one ([`Gathered`]). Without `panes` (transparency off): `shade(h, ray)` alone.
 pub fn through<O: Members, I: Set, Q: RayQuery<I> + ?Sized, S: Passes, M: Stretches + ?Sized>(
     h: &Hit<O>, ray: &Ray, panes: Option<&Panes<Q, S>>, media: Option<&Behind<M>>, shade: impl Fn(&Hit<Full>, &Ray) -> Rgb,
 ) -> Rgb {
-    let mut way = Way::first(h.kept_in(Full::NONE), ray);
+    let way = Way::first(h.kept_in(Full::NONE), ray);
     let Some(panes) = panes else { return shade(&way.h, ray) };
     let (mut walk, mut light) = (media.map(|m| (m, Walk::behind(&way.h, m.far))), Gathered::EYE);
-    for k in 1..=panes.layers {
-        light.surface(*shade(&way.h, &way.ray), panes.share(&way.h));
-        if way.h.material == 0 || light.left == [0.0; 3] || k == panes.layers {
-            break;
+    let mut first = true;
+    panes.each(way, |_| BEHIND, |way, surface| {
+        if let Some((media, walk)) = walk.as_mut().filter(|_| !std::mem::take(&mut first)) {
+            media.on(walk, way, &mut light);
         }
-        let mut on = |way: &Way| {
-            if let Some((media, walk)) = &mut walk {
-                media.on(walk, way, &mut light);
-            }
-        };
-        way = panes.behind(&way, |_| BEHIND, &mut on);
-        on(&way);
-    }
+        if surface {
+            light.surface(*shade(&way.h, &way.ray), panes.share(&way.h));
+        }
+        light.left != [0.0; 3]
+    });
     Rgb(light.out)
 }

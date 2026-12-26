@@ -574,6 +574,7 @@ pub(crate) use picture_file;
 /// The same as [`Shown::texel`] in WGSL, for `concat!` into a shader's WGSL (inside `$with
 /// textures`), its textures on the port `pictures`: `$self.texel(m, side, place, c)` the texel
 /// of material `m` on `side` at `place` through its mapping, or `c` where it has no texture there;
+/// `$self.texel_through(f, side, place, c)` that through the mapping at item `f`;
 /// `$self.map_texel(x, y, c)` the texel `[x, y]` of the map, `c` outside it (the one read of the
 /// map, which the mapping ends in); `$self.mapping(m, side)` the item its mapping begins at (0:
 /// none), `$self.rect(id)` the rectangle of the texture of number plus one `id` (column, row,
@@ -586,6 +587,9 @@ macro_rules! texel_wgsl {
         "fn $self.texel(m: u32, side: u32, place: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
     let f = $self.mapping(m, side);
     if (f == 0u) { return c; }
+    return $self.texel_through(f, side, place, c);
+}
+fn $self.texel_through(f: u32, side: u32, place: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
     let r = $self.rect($any.pictures(f).w);
     if (r.z == 0u || r.w == 0u) { return c; }
     let p = $self.coordinates(f, side, place);
@@ -648,6 +652,34 @@ fn $self.map_texel(x: u32, y: u32, c: vec3<f32>) -> vec3<f32> {
     };
 }
 pub(crate) use texel_wgsl;
+
+/// The same as [`Shown::datum`] in WGSL, for `concat!` after [`texel_wgsl!`]: `$self.datum(key, m,
+/// side, place, c)` the texel of the datum of the [`key`] `key`, `c` where there is none.
+macro_rules! datum_wgsl {
+    () => {
+        "fn $self.datum(key: u32, m: u32, side: u32, place: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
+    if ($count.pictures == 0u || m == 0u) { return c; }
+    let rects = 1u + 60u * $any.pictures(0u).w;
+    let map = rects + 1u + 4u * $any.pictures(rects).w;
+    let data = map + 2u + 3u * $any.pictures(map).w * $any.pictures(map + 1u).w;
+    if (data >= $count.pictures) { return c; }
+    var at = data + 1u;
+    for (var i = 0u; i < $any.pictures(data).w; i++) {
+        let materials = $any.pictures(at + 1u).w;
+        if ($any.pictures(at).w == key) {
+            if (m > materials) { return c; }
+            let f = at + 2u + 10u * (6u * (m - 1u) + side);
+            if ($any.pictures(f).w == 0u) { return c; }
+            return $self.texel_through(f, side, place, c);
+        }
+        at += 2u + 60u * materials;
+    }
+    return c;
+}
+"
+    };
+}
+pub(crate) use datum_wgsl;
 
 /// The same as [`Shown::at`] in WGSL, for `concat!` after [`texel_wgsl!`]: `$self.stated_texel(n,
 /// at, c)` the texel of texture `n` at the coordinates `at` a hit states, `c` where there is none;

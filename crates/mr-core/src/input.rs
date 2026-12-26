@@ -78,6 +78,10 @@ fn find(made: &crate::meta::Made) -> Vec<(String, Port)> {
                     out.push((m.category_name(), m));
                 }
             }
+            // A type exists only with the features every port of it does: one port's own are no type's.
+            if let Some((_, first)) = out.iter_mut().find(|(_, o)| o.ty == p.ty) {
+                first.only_with.retain(|f| p.only_with.contains(f));
+            }
             if (p.stored.is_some() || members > 0) && !seen.contains(&p.ty) {
                 seen.push(p.ty);
                 // The type's own facts and the features it exists only with: what one port of it

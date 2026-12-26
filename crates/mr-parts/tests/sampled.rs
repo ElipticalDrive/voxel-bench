@@ -998,8 +998,8 @@ fn an_input_is_fed_exactly_the_parts_it_holds() {
 }
 
 /// What an input of a stored type holds does not depend on which component carries the type
-/// first: a component listed first, reading every part of [`parted`]'s type, changes none of
-/// the stored types there were.
+/// first: components listed first, one reading every part of [`parted`]'s type, one reading the world
+/// only with a feature, change none of the stored types there were.
 #[test]
 fn stored_types_are_the_same_whichever_component_carries_one_first() {
     const ALL: u32 = u32::MAX;
@@ -1007,10 +1007,19 @@ fn stored_types_are_the_same_whichever_component_carries_one_first() {
     let mut lib = mr_parts::library();
     let reads = mr_core::component_maker(reader::<ALL>);
     lib.components_mut().insert(0, ("planted_reads_every_part", reads));
+    let world = input::stored_type(&mr_parts::library(), "world").unwrap();
+    let inputs = lib.made().parts.iter().flat_map(|p| p.component.inputs.clone()).collect::<Vec<_>>();
+    let port = inputs.into_iter().find(|p| p.ty == world.ty && !p.only_with.is_empty()).expect("the pictures' port");
+    let sometimes = mr_core::component_maker(move || Component { inputs: vec![port.clone()], ..reader::<ALL>() });
+    lib.components_mut().insert(0, ("planted_reads_the_world_with_textures", sometimes));
     let after = input::stored_types(&lib);
+    // Most of its ports exist with no feature, and so does the type, in both libraries.
+    let sure = |t: &[(String, Port)]| t.iter().any(|(_, p)| p.ty == world.ty && p.only_with.is_empty());
+    assert!(sure(&before) && sure(&after), "the world exists only with a feature");
     let facts = |t: &[(String, Port)]| -> Vec<String> {
         let known = t.iter().filter(|(_, p)| before.iter().any(|(_, b)| b.ty == p.ty));
-        known.map(|(n, p)| format!("{n} {:?} {:?} {:?}", p.reads, p.gives, p.carries)).collect()
+        let with = |p: &Port| p.only_with.iter().map(|f| f.name).collect::<Vec<_>>();
+        known.map(|(n, p)| format!("{n} {:?} {:?} {:?} {:?}", p.reads, p.gives, p.carries, with(p))).collect()
     };
     assert_eq!(facts(&after), facts(&before));
     assert!(after.iter().all(|(_, p)| p.reads.is_empty()), "{:?}", facts(&after));

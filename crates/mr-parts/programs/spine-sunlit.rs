@@ -1,6 +1,7 @@
 //! The spine shaded under the world's lights, the share of each light a hit sees found by rays
 //! through the same walk, the sky the world's. Where the view asks for occlusion or bounces, how
-//! open the sky is at a hit and the light arriving there from other surfaces are found by rays too.
+//! open the sky is at a hit and the light arriving there from other surfaces are found by rays too. Where it
+//! asks for transparency, all of them go on through surfaces letting light through.
 use mr_core::structure::{Build, Structure};
 use mr_parts::parts::{
     AmbientOcclusion, BounceRays, Dda, DenseGrid, LightRays, LitShade, PinholeCamera, Primary,
@@ -32,14 +33,17 @@ impl Build for Renderer {
         share.camera(cam.camera);
         share.lights(world);
         share.query(walk.query);
+        share.transmission(world);
         share.view(view);
         openness.query(walk.query);
+        openness.transmission(world);
         openness.view(view);
         arriving.materials(world);
         arriving.sky(world);
         arriving.lights(world);
         arriving.query(walk.query);
         arriving.share(share.share);
+        arriving.transmission(world);
         arriving.view(view);
         shade.hits(prim.hits);
         shade.materials(world);
@@ -49,6 +53,8 @@ impl Build for Renderer {
         shade.share(share.share);
         shade.openness(openness.openness);
         shade.arriving(arriving.arriving);
+        shade.query(walk.query);
+        shade.transmission(world);
         prim.view(view);
         shade.view(view);
         s.output(shade.colour).named("image");

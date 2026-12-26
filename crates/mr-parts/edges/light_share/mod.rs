@@ -57,6 +57,13 @@ pub fn numbers<const N: usize>(c: [f32; 3]) -> [f32; N] {
     if N == 3 { std::array::from_fn(|k| c[k]) } else { [(c.iter().map(|&x| f64::from(x)).sum::<f64>() / 3.0) as f32; N] }
 }
 
+/// [`numbers`] in f64, for the references.
+pub fn exactly<const N: usize>(c: [f32; 3]) -> [f64; N] {
+    const { assert!(N == 1 || N == 3, "a share is one number, or one per colour") };
+    let c = c.map(f64::from);
+    if N == 3 { std::array::from_fn(|k| c[k]) } else { [c.iter().sum::<f64>() / 3.0; N] }
+}
+
 /// A share as the system holds it, called at run time: a function per form, each made from the
 /// provider's one.
 pub trait Native: Send + Sync {

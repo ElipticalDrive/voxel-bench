@@ -4,29 +4,35 @@
 //! meets nothing, else what it meets, oriented as the hit states, lit as `sky::sun::lit` states it
 //! at p + d t moved off the face, each light by its share asked there, one number or
 //! with the feature `coloured_shadows` one per colour,
-//! bouncing no further. It is stopped by every surface. With the feature `textures` the colour of
-//! what it meets is the texel at the place on the side met where its material has a picture there, with the
-//! feature `mesh_textures` of a triangle the texel at the place the hit states.
-//! Beside it the truth that one ray estimates: the mean of the same light over every direction of
-//! the surface's side ([`directions::about`], as dense as the cosine to its orientation; over the
-//! whole sphere where it has none), as far as the view's lights reach (`lights::far`), whatever the pixel, frame and seed.
+//! bouncing no further. It is stopped by every surface, but with the feature `transparency` the
+//! surfaces it meets through those letting light through are listed, up to `layers` of them, each
+//! lit so, and composited from the farthest in f64 (`ray_query::panes::through`), as along the
+//! camera's ray. With the feature `textures` the colour of what it meets is the texel at the place
+//! on the side met where its material has a picture there, with the feature `mesh_textures` of a
+//! triangle the texel at the place the hit states. Beside it the truth that one ray estimates: the
+//! mean of the same light over every direction of the surface's side ([`directions::about`], as
+//! dense as the cosine to its orientation; over the whole sphere where it has none), as far as the
+//! view's lights reach (`lights::far`), whatever the pixel, frame and seed.
 mod known;
 
 use crate::edges::{
     arriving_light::Arriving,
     light_share::{self, Coloured, Shares},
-    ray_query::{self, Finds, MeshTextured, Orientation},
-    the_world::{lighting::{lights, sky::{knobs, sun, Lights}}, materials::{self, Kept}},
+    ray_query::{self, Behind, Exiting, Finds, Full, Hit, MeshTextured, Orientation, panes::{layers, layers_knob, through}},
+    the_world::{lighting::{lights, sky::{knobs, sun, Lights}}, materials::{self, Kept, transmission::{self, Transparent}}},
 };
 use crate::directions;
+use crate::image::Rgb;
 use crate::nodes::arriving_lights::{self, Around};
 use mr_core::{Component, DynNode, FnDecl, Io, Members, Out, Port, Ray, Read, Write};
 
-/// The node: its seed, how far its rays go, the frame's number (how many frames `advance` began),
-/// how strong a light counts (`lights::faintest`) and the features it is made with.
+/// The node: its seed, how far its rays go, the most surfaces met along one, the frame's number
+/// (how many frames `advance` began), how strong a light counts (`lights::faintest`) and the
+/// features it is made with.
 pub struct Node {
     seed: u32,
     reach: f32,
+    layers: u32,
     frame: u32,
     faintest: f32,
     /// How far the truth's rays go: as far as the lights of the view reach.
@@ -78,15 +84,29 @@ impl<Q: Finds, L: Shares, F: Members> Arriving for Brought<Q, L, F> {
 }
 
 /// The light coming back along `ray`: of what it meets up to `reach`, the shares of the lights
-/// there asked for pixel `px`; the sky where it meets nothing.
+/// there asked for pixel `px`; the sky where it meets nothing; with transparency through what lets
+/// light through.
 fn back<Q: Finds, L: Shares, F: Members>(a: &Around<Q, L, F>, ray: &Ray, reach: f32, faintest: f32, px: [u32; 2]) -> [f32; 3] {
-    let Some(met) = a.met(ray, reach) else { return a.sky.sky };
-    let q = sun::at(ray, met.t);
-    let m = met.part::<Orientation>();
-    let spot = ray_query::spot_on(&met, ray, m);
-    let (c, off) = (a.pictures.seen().surface(spot, &a.list), sun::point(q, m));
-    let share = |which| light_share::per_colour(&a.share, a.features.holds::<Coloured>(), off, which, px);
-    sun::lit(c, m, &a.sky, 1.0, &a.lights, off, faintest, |which, _, _| share(which)).0
+    let gives = |met: &Hit<Full>, ray: &Ray| {
+        if met.material == 0 {
+            return Rgb(a.sky.sky);
+        }
+        let q = sun::at(ray, met.t);
+        let m = met.part::<Orientation>();
+        let spot = ray_query::spot_on(met, ray, m);
+        let (c, off) = (a.pictures.seen().surface(spot, &a.list), sun::point(q, m));
+        let share = |which| light_share::per_colour(&a.share, a.features.holds::<Coloured>(), off, which, px);
+        sun::lit(c, m, &a.sky, 1.0, &a.lights, off, faintest, |which, _, _| share(which))
+    };
+    let Some(panes) = a.panes() else {
+        return gives(&a.met(ray, reach).map_or(Hit::MISS, |h| h.to()), ray).0;
+    };
+    let (ahead, straight) = (|gone| reach - gone, |_: &[_], _: usize, c| c);
+    if a.features.holds::<MeshTextured>() {
+        through::<_, Behind, _, _>(&panes.met::<Behind>(ray, reach), ray, Some(&panes), ahead, straight, gives).0
+    } else {
+        through::<_, Exiting, _, _>(&panes.met::<Exiting>(ray, reach), ray, Some(&panes), ahead, straight, gives).0
+    }
 }
 
 /// Its light, for scalar code built together (the query and the shares compiled in where the build
@@ -95,8 +115,9 @@ fn back<Q: Finds, L: Shares, F: Members>(a: &Around<Q, L, F>, ray: &Ray, reach: 
 #[inline]
 pub fn arriving<Q: Finds, L: Shares, F: Members>(
     node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L, features: F, pictures: Kept,
+    transmission: Option<&transmission::Value>,
 ) -> Brought<Q, L, F> {
-    let around = Around { list: list.clone(), sky: *sky, lights: lights.clone(), query, share, features, pictures };
+    let around = Around { list: list.clone(), sky: *sky, lights: lights.clone(), query, share, features, pictures, transmission: transmission.cloned(), layers: node.layers };
     Brought { around, faintest: node.faintest, along: Along::Drawn { seed: node.seed, reach: node.reach, frame: node.frame } }
 }
 
@@ -105,19 +126,20 @@ pub fn arriving<Q: Finds, L: Shares, F: Members>(
 #[inline]
 pub fn truth<Q: Finds, L: Shares, F: Members>(
     node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L, features: F, pictures: Kept,
+    transmission: Option<&transmission::Value>,
 ) -> Brought<Q, L, F> {
-    let around = Around { list: list.clone(), sky: *sky, lights: lights.clone(), query, share, features, pictures };
+    let around = Around { list: list.clone(), sky: *sky, lights: lights.clone(), query, share, features, pictures, transmission: transmission.cloned(), layers: node.layers };
     Brought { around, faintest: node.faintest, along: Along::All { far: node.far } }
 }
 materials::kept_featured!(arriving, truth<Q: Finds, L: Shares>(node: &Node, list: &materials::Value, sky: &Lights, lights: &lights::Value, query: Q, share: L) -> Brought<Q, L, F>;
-    []; [coloured_shadows: Coloured, mesh_textures: MeshTextured]);
+    []; [coloured_shadows: Coloured, mesh_textures: MeshTextured, transparency: Transparent => ref transmission: &transmission::Value]);
 
 impl DynNode for Node {
     fn call(&mut self, f: usize, io: &mut Io) {
         match f {
             0 => advance(self),
-            1 => arriving_lights::run(io, 0, self.features, |list, sky, ls, query, share, pics| arriving(self, list, sky, ls, query, share, self.features, pics)),
-            _ => arriving_lights::run(io, 1, self.features, |list, sky, ls, query, share, pics| truth(self, list, sky, ls, query, share, self.features, pics)),
+            1 => arriving_lights::run(io, 0, self.features, |list, sky, ls, query, share, pics, through| arriving(self, list, sky, ls, query, share, self.features, pics, through)),
+            _ => arriving_lights::run(io, 1, self.features, |list, sky, ls, query, share, pics, through| truth(self, list, sky, ls, query, share, self.features, pics, through)),
         }
     }
 }
@@ -133,17 +155,18 @@ pub fn component() -> Component {
     crate::featured::by_view(Component {
         inputs: arriving_lights::ports(),
         outputs: vec![arriving_lights::arriving(), Port { name: "truth", ..arriving_lights::arriving() }.truth_of("arriving")],
-        knobs: knobs::BOUNCES.to_vec(),
+        knobs: knobs::BOUNCES.into_iter().chain([layers_knob()]).collect(),
         functions,
-        code: vec![("scalar", materials::kept_code!("arriving" and "truth, advance"; []; [coloured_shadows, mesh_textures]))],
+        code: vec![("scalar", materials::kept_code!("arriving" and "truth, advance"; []; [coloured_shadows, mesh_textures, transparency]))],
         meta: &[("is", "reference")],
         known: mr_core::known_maker(known::answers),
         ..Component::new(
-            "Reference: along a direction drawn per pixel and frame, turned to the surface's side, what the surface met gives back, each light by its share seen from there; the sky where nothing is met; its truth the mean over every direction.",
+            "Reference: along a direction drawn per pixel and frame, turned to the surface's side, what the surface met gives back, each light by its share seen from there; the sky where nothing is met; with transparency the surfaces met through those letting light through composited back to front in f64; its truth the mean over every direction.",
             mr_core::node_maker(|k| {
                 Box::new(Node {
                     seed: k.get("seed") as u32,
                     reach: k.get("reach") as f32,
+                    layers: layers(k),
                     frame: 0,
                     faintest: lights::faintest(k),
                     far: lights::far(k),

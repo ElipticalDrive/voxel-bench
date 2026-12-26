@@ -1,8 +1,9 @@
 //! The share of a light seen from a point as plainly as it is stated, for the references: rays
 //! towards it with their directions and shares in f64 ([`sampled`]), the surfaces a ray meets
-//! listed (`ray_query::panes::met`).
+//! listed (`ray_query::panes::exactly`).
 use crate::edges::{
-    ray_query::{RayQuery, Set, panes::{Panes, Passes, met}},
+    light_share,
+    ray_query::{RayQuery, Set, panes::{Panes, Passes, exactly}},
     the_world::lighting::{lights::{self, Light}, sky::sun},
 };
 use mr_core::Ray;
@@ -37,31 +38,6 @@ pub fn seen_fraction<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?
     sampled(query, panes, origin, light, far, across, cells.into_iter())
 }
 
-/// The share `c` of light let through, per colour, in `N` numbers as
-/// [`light_share::numbers`](crate::edges::light_share::numbers) states them:
-/// three are the
-/// colours', one their mean, in f64.
-fn numbers<const N: usize>(c: [f32; 3]) -> [f64; N] {
-    let c = c.map(f64::from);
-    if N == 3 { std::array::from_fn(|k| c[k]) } else { [c.iter().sum::<f64>() / 3.0; N] }
-}
-
-/// The share of light going along `ray` up to `reach`, in `N` numbers: of the surfaces [`met`] the
-/// product in f64 of the shares they let through, 0 where the list ends in one.
-fn passing<J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
-    panes: &Panes<B, S>, ray: &Ray, reach: f32,
-) -> [f64; N] {
-    let met = met(panes, panes.met(ray, reach), ray, |gone| reach - gone);
-    let (last, before) = met.split_last().expect("the first");
-    if last.way.h.material != 0 {
-        return [0.0; N];
-    }
-    before.iter().fold([1.0; N], |out, met| {
-        let s: [f64; N] = numbers(panes.share(&met.way.h));
-        std::array::from_fn(|k| out[k] * s[k])
-    })
-}
-
 /// Place `(x, y)` on a light's shape as the techniques draw it, in units of 1 / `sky::sun::HALF`.
 pub fn drawn([x, y]: [i32; 2]) -> [f64; 2] {
     [x, y].map(|c| f64::from(c) / f64::from(sun::HALF))
@@ -69,21 +45,14 @@ pub fn drawn([x, y]: [i32; 2]) -> [f64; 2] {
 
 /// The share of `light` seen from `origin`, in `N` numbers: the mean over rays up to it
 /// (`lights::reach`, a direction light's `far`) towards the `places` on its shape of what goes along each, all where it meets nothing of `query` and else
-/// nothing, or with `panes` what goes [`passing`] through them; each ray's
+/// nothing, or with `panes` what passes them ([`exactly`]); each ray's
 /// direction in f64 ([`towards`]), the share in f64; no extent, or not `across`: one ray along d.
 #[allow(clippy::too_many_arguments)]
 pub fn sampled<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
     query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, far: f32, across: bool, places: impl Iterator<Item = [f64; 2]>,
 ) -> [f64; N] {
     let reach = lights::reach(light, origin, far);
-    let along = |dir: [f32; 3]| -> [f64; N] {
-        let ray = Ray { origin, dir };
-        match panes {
-            Some(panes) => passing(panes, &ray, reach),
-            None if query.cast(&ray, reach).is_none() => [1.0; N],
-            None => [0.0; N],
-        }
-    };
+    let along = |dir| exactly(query, panes, &Ray { origin, dir }, reach, light_share::exactly::<N>);
     if !across || narrow(light, origin) {
         return along(lights::toward(light, origin));
     }

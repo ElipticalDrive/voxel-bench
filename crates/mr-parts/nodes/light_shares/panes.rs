@@ -1,60 +1,24 @@
 //! Rays towards a light going on through surfaces letting light through (`ray_query::panes`): the
-//! share of light going along one, and the share of a light seen by several across it ([`seen`],
-//! [`across`]), for every technique casting rays towards the lights; and the same in WGSL, where
-//! every surface stops a ray ([`seen_wgsl!`]).
+//! share of a light seen by one or by several across it ([`seen`], [`across`]), for every technique
+//! casting rays towards the lights; and the same in WGSL, where every surface stops a ray
+//! ([`seen_wgsl!`]).
 use crate::edges::{
     light_share,
-    ray_query::{RayQuery, Set, panes::{Panes, Passes, Way}},
+    ray_query::{RayQuery, Set, panes::{self, Panes, Passes}},
     the_world::lighting::{lights::{self, Light}, sky::sun},
 };
 use mr_core::Ray;
 
-/// The share of light going along `ray` from its origin up to `reach`, in `N` numbers
-/// ([`light_share::numbers`]): 1 where it meets nothing, else the product of the shares the surfaces
-/// met let through, 0 once one lets nothing through or `layers` surfaces were met. Each step
-/// an f32 one.
-#[inline]
-fn passing<I: Set, Q: RayQuery<I> + ?Sized, S: Passes, const N: usize>(
-    panes: &Panes<Q, S>, ray: &Ray, reach: f32,
-) -> [f32; N] {
-    let mut left = [1.0f32; N];
-    let mut way = Way::first(panes.met(ray, reach), ray);
-    for k in 1..=panes.layers {
-        if way.h.material == 0 {
-            return left;
-        }
-        let s: [f32; N] = light_share::numbers(panes.share(&way.h));
-        (0..N).for_each(|k| left[k] *= s[k]);
-        if left == [0.0; N] || k == panes.layers {
-            break;
-        }
-        way = panes.behind(&way, |gone| reach - gone, |_| {});
-    }
-    [0.0; N]
-}
-
 /// The share of `light` seen from `origin`, in `N` numbers ([`light_share::numbers`]): the mean over
 /// `rays` rays, ray `i` along `dir(i)` up to the light ([`lights::reach`], a direction light's
-/// `far`), of what goes along each: without `panes` (transparency off) all or nothing, every surface stopping it; with them
-/// the light the surfaces met let through (the product of their shares, summed exactly over the
-/// rays). The one statement of it for a technique casting rays towards the lights.
+/// `far`), of what goes along each (`ray_query::panes::seen`: without `panes` every surface stops
+/// it).
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn seen<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
     query: &Q, panes: Option<&Panes<B, S>>, origin: [f32; 3], light: &Light, far: f32, rays: u32, dir: impl Fn(u32) -> [f32; 3],
 ) -> [f32; N] {
-    let reach = lights::reach(light, origin, far);
-    let ray = |i| Ray { origin, dir: dir(i) };
-    let Some(panes) = panes else {
-        let free = (0..rays).filter(|&i| query.cast(&ray(i), reach).is_none()).count();
-        return [free as f32 / rays as f32; N];
-    };
-    let mut sums = [crate::mean::Exact::default(); N];
-    for i in 0..rays {
-        let share: [f32; N] = passing(panes, &ray(i), reach);
-        (0..N).for_each(|k| sums[k].add(share[k], 1));
-    }
-    sums.map(|s| s.mean())
+    panes::seen(query, panes, lights::reach(light, origin, far), rays, |i| Ray { origin, dir: dir(i) }, light_share::numbers)
 }
 
 /// The share of `light` seen from `origin`, `d` the direction towards it, at pixel `px` ([`seen`]):

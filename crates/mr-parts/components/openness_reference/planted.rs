@@ -7,7 +7,7 @@ use crate::edges::{
 };
 use crate::nodes::sky_opennesses;
 use mr_core::check::{Sampling, TRUTH, check};
-use mr_core::{Component, Departs, DynNode, Io, Ray};
+use mr_core::{Component, Departs, DynNode, Io, Nil, Ray};
 
 /// Openness by four diagonals on the side of +x alone, each mirrored to the surface's side.
 struct OneSided<Q>(Q, f32);
@@ -33,7 +33,7 @@ struct Sided(Box<dyn DynNode>, f32);
 impl DynNode for Sided {
     fn call(&mut self, function: usize, io: &mut Io) {
         match function {
-            0 => sky_opennesses::run(io, 0, |q| OneSided(q, self.1)),
+            0 => sky_opennesses::run(io, 0, Nil, |q, _, _| OneSided(q, self.1)),
             _ => self.0.call(function, io),
         }
     }

@@ -1,8 +1,10 @@
 //! A ray going on through the surfaces it meets that let light through: what it needs ([`Panes`]:
 //! the query asked again behind each, what light one lets through, given by the reader), a
-//! step behind a surface ([`leaving`], [`from`]), what it meets there ([`Panes::behind`]), and as
-//! plainly as it is stated, for the references, the surfaces met listed ([`met`]) and composited
-//! along the camera's ray ([`through`]).
+//! step behind a surface ([`leaving`], [`from`]), what it meets there ([`Panes::behind`]), one
+//! surface after another ([`Panes::each`]), and the share of light going along rays through them
+//! ([`seen`], in WGSL [`passing_wgsl!`]): asked towards a light and of the open sky alike. As
+//! plainly as it is stated, for the references: the surfaces met listed ([`met`]), what passes them
+//! ([`exactly`]) and their colours composited along the ray ([`through`]).
 //!
 //! What a surface is, is decided here alone, for rays from the eye and towards a light alike
 //! ([`Panes::behind`]): a cell letting no light through that touches one letting it through has its
@@ -152,6 +154,45 @@ impl<'a, Q: ?Sized, S: Passes> Panes<'a, Q, S> {
         at
     }
 
+    /// Tells `on` the surfaces met along a ray one after another from `way`, the first, on, each
+    /// with `true`, and before each but the first the cells crossed on the way to it with no surface
+    /// between them, with `false` ([`Panes::behind`], up to `reach` of how far the ray has gone):
+    /// until `on` says of a surface that no light is left to go on, nothing is met (a miss, told
+    /// last) or `layers` surfaces were. Whether it ended where nothing is met.
+    #[inline]
+    pub fn each<I: Set>(&self, mut way: Way, reach: impl Fn(f32) -> f32, mut on: impl FnMut(&Way, bool) -> bool) -> bool
+    where
+        Q: RayQuery<I>,
+    {
+        for k in 1..=self.layers {
+            if !on(&way, true) || way.h.material == 0 || k == self.layers {
+                break;
+            }
+            way = self.behind(&way, &reach, |crossed| _ = on(crossed, false));
+        }
+        way.h.material == 0
+    }
+
+    /// The share of light going along `ray` from its origin up to `reach`, in the `N` numbers
+    /// `numbers` makes of the colours' share of a surface: 1 where it meets nothing, else the
+    /// product of what the surfaces met let through, 0 once one lets nothing through or `layers`
+    /// surfaces were met. Each step an f32 one.
+    #[inline]
+    fn passing<I: Set, const N: usize>(&self, ray: &Ray, reach: f32, numbers: impl Fn([f32; 3]) -> [f32; N]) -> [f32; N]
+    where
+        Q: RayQuery<I>,
+    {
+        let mut left = [1.0f32; N];
+        let open = self.each(Way::first(self.met(ray, reach), ray), |gone| reach - gone, |way, surface| {
+            if surface && way.h.material != 0 {
+                let s = numbers(self.share(&way.h));
+                (0..N).for_each(|k| left[k] *= s[k]);
+            }
+            left != [0.0; N]
+        });
+        if open { left } else { [0.0; N] }
+    }
+
     /// The hit of the query along `ray` up to `reach`, holding every part: those it gives, and
     /// the place its caster gives ([`Hit::placed`]); a miss where it meets nothing, or `reach`
     /// is below 0.
@@ -193,6 +234,120 @@ pub(crate) fn from(ray: &Ray, t: f32) -> Ray {
     Ray { origin: [0, 1, 2].map(|k| ray.origin[k] + ray.dir[k] * t), dir: ray.dir }
 }
 
+/// The mean over `rays` rays, `ray(i)` the i-th, of the share of light going along each up to
+/// `reach`, in the `N` numbers `numbers` makes of a surface's: without `panes` (transparency off) all or
+/// nothing, every surface stopping it; with them what the surfaces met let through (the product of
+/// their shares, summed exactly over the rays). The one statement of it for a technique casting
+/// rays towards the lights or the open sky.
+#[inline]
+pub fn seen<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
+    query: &Q, panes: Option<&Panes<B, S>>, reach: f32, rays: u32, ray: impl Fn(u32) -> Ray, numbers: impl Fn([f32; 3]) -> [f32; N],
+) -> [f32; N] {
+    let Some(panes) = panes else {
+        let free = (0..rays).filter(|&i| query.cast(&ray(i), reach).is_none()).count();
+        return [free as f32 / rays as f32; N];
+    };
+    let mut sums = [crate::mean::Exact::default(); N];
+    for i in 0..rays {
+        let share = panes.passing(&ray(i), reach, &numbers);
+        (0..N).for_each(|k| sums[k].add(share[k], 1));
+    }
+    sums.map(|s| s.mean())
+}
+
+/// The share of light going along `ray` up to `reach` for the references, in `N` numbers: all where
+/// it meets nothing of `query` and else nothing, or with `panes` of the surfaces [`met`] the
+/// product in f64 of what `numbers` makes of the shares they let through, 0 where the list ends in one.
+pub fn exactly<I: Set, Q: RayQuery<I> + ?Sized, J: Set, B: RayQuery<J> + ?Sized, S: Passes, const N: usize>(
+    query: &Q, panes: Option<&Panes<B, S>>, ray: &Ray, reach: f32, numbers: impl Fn([f32; 3]) -> [f64; N],
+) -> [f64; N] {
+    let Some(panes) = panes else {
+        return [if query.cast(ray, reach).is_none() { 1.0 } else { 0.0 }; N];
+    };
+    let met = met(panes, panes.met(ray, reach), ray, |gone| reach - gone);
+    let (last, before) = met.split_last().expect("the first");
+    if last.way.h.material != 0 {
+        return [0.0; N];
+    }
+    before.iter().fold([1.0; N], |out, met| {
+        let s = numbers(panes.share(&met.way.h));
+        std::array::from_fn(|k| out[k] * s[k])
+    })
+}
+
+/// The share of light going along a ray in WGSL, one number, as `Panes::passing` states it:
+/// `fn $self.passing(ray: Ray, reach: f32) -> f32`, for a node with the knob `layers` and an input
+/// `query` whose hits hold their orientation and exit, holding what a hit `h` met along `r` lets
+/// through, `fn $self.let_through(r: Ray, h: $type.query) -> f32`, and whether cells of a material
+/// do, `fn $self.clear(material: u32) -> bool`. The next surface ([`Panes::behind`]):
+/// `$self.behind`, where the ray came into what it starts within ([`entered`]): `$self.entered`.
+macro_rules! passing_wgsl {
+    () => {
+        "
+struct $self.Way { h: $type.query, ray: Ray, gone: f32 }
+
+fn $self.entered(ray: Ray, h: $type.query) -> $type.query {
+    if (h.material == 0u || h.t > 0.0 || h.exit <= h.t) { return h; }
+    let cell = vec3<f32>(vec3<i32>(h.cx, h.cy, h.cz));
+    var at = 0.0;
+    var axis = -1;
+    for (var a = 0; a < 3; a++) {
+        if (ray.dir[a] == 0.0) { continue; }
+        let t = (cell[a] + select(1.0, 0.0, ray.dir[a] > 0.0) - ray.origin[a]) / ray.dir[a];
+        if (axis < 0 || t >= at) {
+            at = t;
+            axis = a;
+        }
+    }
+    if (axis < 0) { return h; }
+    var n = vec3<f32>(0.0);
+    n[axis] = select(1.0, -1.0, ray.dir[axis] > 0.0);
+    var out = h;
+    out.t = min(at, 0.0);
+    out.nx = n.x;
+    out.ny = n.y;
+    out.nz = n.z;
+    return out;
+}
+
+// The hit along the ray from gone on; nothing beyond the reach.
+fn $self.met(ray: Ray, gone: f32, reach: f32) -> $self.Way {
+    var h = $query.cast(ray, max(reach - gone, 0.0));
+    if (reach - gone < 0.0) { h.material = 0u; }
+    return $self.Way(h, ray, gone);
+}
+
+fn $self.behind(way: $self.Way, reach: f32) -> $self.Way {
+    var at = way;
+    for (var i = 0; i < 4096; i++) {
+        let t = at.h.exit + 0.0009765625;
+        let next = $self.met(Ray(at.ray.origin + at.ray.dir * t, at.ray.dir), at.gone + t, reach);
+        let inside = at.h.exit > at.h.t && next.h.exit > next.h.t;
+        if (!(next.h.material != 0u && next.h.t <= 0.0 && inside && $self.clear(at.h.material) && $self.clear(next.h.material))) {
+            return $self.Way($self.entered(next.ray, next.h), next.ray, next.gone);
+        }
+        at = next;
+    }
+    return at;
+}
+
+fn $self.passing(ray: Ray, reach: f32) -> f32 {
+    let layers = max(u32($knob.layers), 1u);
+    var left = 1.0;
+    var way = $self.met(ray, 0.0, reach);
+    for (var k = 1u; k <= layers; k++) {
+        if (way.h.material == 0u) { return left; }
+        left *= $self.let_through(way.ray, way.h);
+        if (left == 0.0 || k == layers) { break; }
+        way = $self.behind(way, reach);
+    }
+    return 0.0;
+}
+"
+    };
+}
+pub(crate) use passing_wgsl;
+
 /// A surface met along a ray, and the cells crossed on the way to it from the one before, with no
 /// surface between them and it ([`Panes::behind`]).
 pub struct Met {
@@ -220,19 +375,20 @@ pub fn met<J: Set, B: RayQuery<J> + ?Sized, S: Passes>(
     met
 }
 
-/// The colour of the pixel whose camera ray is `ray` and first hit `h`, each surface shaded by
+/// The colour seen along `ray`, whose first hit is `h`, each surface shaded by
 /// `shade`: without `panes` (transparency off), the first surface alone; with it, of the surfaces
-/// [`met`] along the ray, from the last the colour so far is the surface's colour times the share
-/// it does not let through plus the colour behind it times the share it lets through
-/// ([`Panes::share`]), each step an f64 one; the light let through the last met is lost. The colour
-/// leaving surface i (from 1 on) arrives at the one before it as `arrives(met, i, colour)`.
+/// [`met`] along the ray, up to `reach` of how far it has gone, from the last the colour so far is
+/// the surface's colour times the share it does not let through plus the colour behind it times the
+/// share it lets through ([`Panes::share`]), each step an f64 one; the light let through the last
+/// met is lost. The colour leaving surface i (from 1 on) arrives at the one before it as
+/// `arrives(met, i, colour)`.
 pub fn through<O: Members, J: Set, B: RayQuery<J> + ?Sized, S: Passes>(
-    h: &Hit<O>, ray: &Ray, panes: Option<&Panes<B, S>>, arrives: impl Fn(&[Met], usize, [f64; 3]) -> [f64; 3],
+    h: &Hit<O>, ray: &Ray, panes: Option<&Panes<B, S>>, reach: impl Fn(f32) -> f32, arrives: impl Fn(&[Met], usize, [f64; 3]) -> [f64; 3],
     shade: impl Fn(&Hit<Full>, &Ray) -> Rgb,
 ) -> Rgb {
     let h = h.kept_in(Full::NONE);
     let Some(panes) = panes else { return shade(&h, ray) };
-    let met = met(panes, h, ray, |_| BEHIND);
+    let met = met(panes, h, ray, reach);
     let mut out = [0.0f64; 3];
     for (i, Met { way, .. }) in met.iter().enumerate().rev() {
         let (c, s) = (shade(&way.h, &way.ray), panes.share(&way.h));

@@ -53,7 +53,9 @@ sky the surfaces near a point leave open, and `arriving` what light other surfac
 `openness=corner_ao view.occlusion=1` finds the first from the corners of the cells instead. The
 light arriving is itself lit by the shares of `share`, so `share=shadow_map view.bounces=1` bounces
 light under shadow maps, though neither technique was written with the other in mind. With both
-features asked, only the bounces are done, as occlusion is an approximation of them.
+features asked, only the bounces are done, as occlusion is an approximation of them. With
+`view.transparency=1` both go on through what lets light through, as the shares do: the bed of a
+lake is open to the sky as far as the water lets its light through.
 
 ## Counting them
 

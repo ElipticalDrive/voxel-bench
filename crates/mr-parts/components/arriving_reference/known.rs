@@ -9,10 +9,10 @@ use crate::edges::{
     arriving_light::Value,
     camera_data::View,
     light_share::{self, Shares},
-    ray_query::{self, Full, Hit, RayQuery},
+    ray_query::{self, Exit, Full, Hit, RayQuery},
     the_world::{
         lighting::{lights::{self, Light}, sky::Lights},
-        materials::{self, Material, pictures::{self, Textures}},
+        materials::{self, Material, pictures::{self, Textures}, transmission::{self, Transmission}},
     },
 };
 use mr_core::Ray;
@@ -56,11 +56,20 @@ enum Shape {
     /// A lid 4 above the origin, facing down, met by rays reaching 8 where at most 60 degrees from
     /// straight up.
     Low,
+    /// Water 1 deep over the origin, a ray starting within it, and above it nothing or, 2 above the
+    /// origin, a lid facing down.
+    Water { lid: bool },
 }
 
 impl RayQuery<Full> for Shape {
     fn cast(&self, ray: &Ray, tmax: f32) -> Option<Hit<Full>> {
         let (met, hit) = match self {
+            Shape::Water { .. } if ray.dir[1] <= 0.0 => (false, FLOOR),
+            Shape::Water { .. } if ray.origin[1] < 1.0 => {
+                let within = Hit { material: 2, ..ray_query::axis_hit(0.0, [0; 3], [0; 3], 1) };
+                (true, within.with::<Exit>(|| (1.0 - ray.origin[1]) / ray.dir[1]))
+            }
+            Shape::Water { lid } => (*lid, ray_query::axis_hit((2.0 - ray.origin[1]) / ray.dir[1], [0, 2, 0], [0, -1, 0], 1)),
             Shape::Open => (false, FLOOR),
             Shape::Side => (ray.dir[0] > 0.0, ray_query::axis_hit(0.0, [0; 3], [-1, 0, 0], 1)),
             Shape::Lid => (ray.dir[1] > 0.0, ray_query::axis_hit(100.0, [0, 100, 0], [0, -1, 0], 1)),
@@ -68,6 +77,11 @@ impl RayQuery<Full> for Shape {
         };
         (met && hit.t <= tmax).then_some(hit)
     }
+}
+
+/// The materials: 1 letting no light through, 2 (water, white) half of it.
+fn list() -> materials::Value {
+    Arc::new([[0.5, 0.25, 1.0], [1.0; 3]].map(|colour| Material { colour }).to_vec())
 }
 
 /// Half of every light, wherever asked.
@@ -104,12 +118,13 @@ fn truly(name: &'static str, shape: fn() -> Shape, asked: Vec<([f32; 3], [f32; 3
     let frame = |asked: Vec<([f32; 3], [f32; 3])>| Frame {
         inputs: vec![
             given(View::EMPTY),
-            given(Arc::new(vec![Material { colour: [0.5, 0.25, 1.0] }]) as materials::Value),
+            given(list()),
             given(SKY),
             given(Arc::new(vec![Light::direction([0.0, -1.0, 0.0], [0.5, 0.25, 1.0], 0.0)]) as lights::Value),
             given(Arc::new(ray_query::Kept(shape())) as ray_query::Value),
             given(Arc::new(Half) as light_share::Value),
             given(Arc::new(Textures::default()) as pictures::Value),
+            given(Arc::new([0.0, 0.5].map(|share| Transmission { share }).to_vec()) as transmission::Value),
         ],
         expect: vec![None, Some(Expect::asked(move |v: &Value| {
             let wrong = |&(n, want): &([f32; 3], [f32; 3])| {
@@ -131,6 +146,17 @@ const LID: [f32; 3] = [0.1875, 0.0625, 0.625];
 pub fn lid(met: bool) -> Known {
     let above = if met { LID } else { SKY.sky };
     truly("a floor under a lid, truly", || Shape::Lid, vec![([0.0, 1.0, 0.0], above), ([0.0, -1.0, 0.0], SKY.sky)])
+}
+
+/// The truth of a bed under water open to the sky, and with a lid above: of the water, of no
+/// orientation there, half its colour's light, `half`, and half of what lies behind it.
+fn beds() -> [Known; 2] {
+    let water = SKY.side([0.0; 3]);
+    let through = |behind: [f32; 3]| behind.map(|c| 0.5 * water + 0.5 * c);
+    [
+        truly("a bed under water open to the sky, truly", || Shape::Water { lid: false }, vec![([0.0, 1.0, 0.0], through(SKY.sky))]),
+        truly("a bed under water and a lid, truly", || Shape::Water { lid: true }, vec![([0.0, 1.0, 0.0], through(LID))]),
+    ]
 }
 
 /// The answers, a light's share seen per colour where `coloured`.
@@ -159,12 +185,13 @@ fn answers_of(coloured: bool) -> Vec<Known> {
     let frame = |there: bool, wants: [[f32; 3]; 2]| Frame {
         inputs: vec![
             given(View::EMPTY),
-            given(Arc::new(vec![Material { colour: [0.5, 0.25, 1.0] }]) as materials::Value),
+            given(list()),
             given(SKY),
             given(Arc::new(vec![LIGHT]) as lights::Value),
             given(Arc::new(ray_query::Kept(Floor { there })) as ray_query::Value),
             given(Arc::new(Told) as light_share::Value),
             given(Arc::new(Textures::default()) as pictures::Value),
+            given(Arc::new([0.0, 0.5].map(|share| Transmission { share }).to_vec()) as transmission::Value),
         ],
         expect: vec![Some(Expect::asked(move |v| asked(v, wants)))],
     };
@@ -173,7 +200,10 @@ fn answers_of(coloured: bool) -> Vec<Known> {
     // (0.125, 0.0625, 0.25), and over half the hemisphere the sky.
     let half = [0.3125, 0.15625, 0.1875];
     let three = |there, wants| [0; 3].map(|_| frame(there, wants)).into();
+    let [open, lidded] = beds();
     vec![
+        open,
+        lidded,
         Known { name: "a bounce meeting a face out of the light and in it, one meeting nothing", at: vec![], frames: three(true, [dark, lit]) },
         Known { name: "every bounce meeting nothing", at: vec![], frames: three(false, [SKY.sky; 2]) },
         truly("an open plane, truly", || Shape::Open, vec![(up, SKY.sky), (none, SKY.sky)]),

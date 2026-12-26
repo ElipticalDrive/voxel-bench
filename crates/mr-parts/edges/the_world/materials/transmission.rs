@@ -66,6 +66,46 @@ pub fn share(list: &[Transmission], pics: Option<Shown>, material: u16, at: impl
     texel.map_or([number; 3], |c| c.map(|x| number * x.clamp(0.0, 1.0)))
 }
 
+/// The share of light the hit `h` of the port `query`, met along `r`, lets through, one number, in
+/// WGSL: [`share`] and the mean of its colours, `fn $self.let_through(r: Ray, h: $type.query) -> f32`,
+/// and whether cells of a material let light through, whatever a texture says,
+/// `fn $self.clear(material: u32) -> bool`; for a node with the inputs `transmission` and `pictures`
+/// and hits holding their orientation, holding `divide_wgsl!`.
+macro_rules! let_through_wgsl {
+    () => {
+        concat!(
+            "fn $self.number(material: u32) -> f32 {
+    if (material == 0u || material > $count.transmission) { return 0.0; }
+    return clamp($any.transmission(material - 1u).share, 0.0, 1.0);
+}
+fn $self.clear(material: u32) -> bool { return $self.number(material) > 0.0; }
+$with textures
+",
+            $crate::edges::the_world::materials::pictures::texel_wgsl!(),
+            $crate::edges::the_world::materials::pictures::datum_wgsl!(),
+            "$end
+fn $self.let_through(r: Ray, h: $type.query) -> f32 {
+    let number = $self.number(h.material);
+$with textures
+    if (number == 0.0) { return 0.0; }
+    let n = vec3<f32>(h.nx, h.ny, h.nz);
+    let place = ray_query_place(r, h.t, vec3<i32>(h.cx, h.cy, h.cz), n);
+    // The key of the name `transmission`.
+    let texel = $self.datum(0x079280e5u, h.material, ray_query_side(n), place, vec3<f32>(1.0));
+    let c = number * clamp(texel, vec3<f32>(0.0), vec3<f32>(1.0));
+    return $self.divide(c.x + c.y + c.z, 3.0);
+$else
+    return number;
+$end
+}
+"
+        )
+    };
+}
+pub(crate) use let_through_wgsl;
+
+const _: () = assert!(super::pictures::key(TRANSMISSION) == 0x0792_80e5, "the key named in WGSL");
+
 /// A port carrying the list; stored, one number per material.
 pub fn port(name: &'static str) -> Port {
     list::port::<Transmission>(name).category(Category::new("transmission list", "The share of light each of a world's materials lets through."))

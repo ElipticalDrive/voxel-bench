@@ -1,10 +1,13 @@
 //! The light arriving at any point of a surface from other surfaces and past them from the sky, one
 //! bounce of it. Its definition: along a direction drawn per pixel and frame into the side the
-//! surface looks to, as densely as the cosine of its angle to the orientation ([`drawn`]), up to a reach, the light the surface met there gives back (its material's
-//! colour times the
-//! sky's light on its side plus, per light, its strength there times max(0, n . toward) times the
-//! share of it seen from there), the sky where nothing is met. The shares are asked of another node
-//! (`edges::light_share`), so any technique finding shares goes with it.
+//! surface looks to, as densely as the cosine of its angle to the orientation ([`drawn`]), up to a
+//! reach, the light the surface met there gives back (its material's colour times the sky's light
+//! on its side plus, per light, its strength there times max(0, n . toward) times the share of it
+//! seen from there), the sky where nothing is met. Where surfaces let light through (the feature
+//! `transparency`) the light coming back is what the eye would see along that way: what each met
+//! gives back times the share it stops, and what comes from behind it times the share it lets
+//! through, per colour. The shares are asked of another node (`edges::light_share`), so any
+//! technique finding shares goes with it.
 //!
 //! Its components share their inputs ([`ports`]), their functions ([`functions`]), what a point's
 //! light is found from ([`Around`]) and the run ([`run`]).
@@ -12,11 +15,13 @@ use crate::edges::{
     arriving_light::{self, Arriving},
     camera_data,
     light_share::{self, COLOUR},
-    ray_query::{self, Asked, Finds, Hit, MeshTextured, Oriented, Placed, RayQuery},
-    the_world::{self, lighting::{lights, sky::{self, Lights, sun}}, materials::{self, Kept, pictures}},
+    medium_stretch::Gathered,
+    ray_query::{self, Asked, Behind, Exiting, Finds, Full, Hit, MeshTextured, Oriented, Placed, RayQuery, Set, panes::{Lets, Panes, Passes, Way, on}},
+    the_world::{self, lighting::{lights, sky::{self, Lights, sun}}, materials::{self, Kept, pictures, transmission::{self, Transparent}}},
 };
 use crate::directions;
-use crate::featured::{COLOURED_SHADOWS, MESH_TEXTURES};
+use crate::featured::{COLOURED_SHADOWS, MESH_TEXTURES, TRANSPARENCY};
+use crate::image::Rgb;
 use crate::random::hash;
 use mr_core::{Access, Domain, FnDecl, Io, Members, MetaField, Out, Port, Ray, Read, Write};
 
@@ -45,31 +50,36 @@ mr_core::node_type! {
         query: ray_query::Value,
         share: light_share::Value,
     }
-    may_take { pictures: pictures::Value }
+    may_take {
+        pictures: pictures::Value,
+        transmission: transmission::Value,
+    }
     gives { arriving: arriving_light::Value }
     form: &[MetaField::IS_COMPARED],
 }
 
 /// The inputs of a component of this type, in this order: the view, the materials' colours, the
 /// sky's light, the lights, the query (its hits holding their orientation, and with textures on
-/// meshes their place in the texture map), the shares (per colour with coloured shadows) and the
-/// pictures.
+/// meshes their place in the texture map, with transparency where the ray leaves them), the shares
+/// (per colour with coloured shadows), the pictures and the light the materials let through.
 pub(crate) fn ports() -> Vec<Port> {
     vec![
         camera_data::port("view"),
         the_world::port("materials").reads("materials.colours"),
         sky::lit::port("sky"),
         lights::reading("lights"),
-        ray_query::port("query").reads(ray_query::ORIENTATION).reads_with(ray_query::MAPPED, MESH_TEXTURES),
+        ray_query::port("query").reads(ray_query::ORIENTATION).reads_with(ray_query::MAPPED, MESH_TEXTURES).reads_with(ray_query::EXIT, TRANSPARENCY),
         light_share::port("share").reads_with(COLOUR, COLOURED_SHADOWS),
         materials::pictures_port(),
+        transmission::reading("transmission"),
     ]
 }
 
-/// The inputs of [`ports`] called, and the pictures'.
+/// The inputs of [`ports`] called, the pictures' and the light's let through.
 pub(crate) const QUERY: usize = 4;
 pub(crate) const SHARE: usize = 5;
 pub(crate) const PICTURES: usize = 6;
+const TRANSMISSION: usize = 7;
 
 /// The output of a component of this type: what its shares support (a light's extent, say), the
 /// light brought does too.
@@ -80,7 +90,7 @@ pub(crate) fn arriving() -> Port {
 /// The functions of a component drawing anew each frame, in `apis`: `advance`, once a frame,
 /// writing its state, and the open function `arriving`, reading it and [`ports`].
 pub(crate) fn functions(apis: Vec<&'static str>) -> Vec<FnDecl> {
-    let own = [(1, Access::AtAny), (2, Access::AtAny), (3, Access::AtAny), (QUERY, Access::Calls), (SHARE, Access::Calls), (PICTURES, Access::AtAny)];
+    let own = [(1, Access::AtAny), (2, Access::AtAny), (3, Access::AtAny), (QUERY, Access::Calls), (SHARE, Access::Calls), (PICTURES, Access::AtAny), (TRANSMISSION, Access::AtAny)];
     let arriving = FnDecl {
         reads: [Read::State].into_iter().chain(own.map(|(input, how)| Read::Input { input, how })).collect(),
         writes: vec![Write::Output { port: 0, how: Out::Callable }],
@@ -91,7 +101,8 @@ pub(crate) fn functions(apis: Vec<&'static str>) -> Vec<FnDecl> {
 }
 
 /// What the light at a point is found from: the world's materials, sky and lights, the query
-/// between surfaces, the shares of the lights and, as the features `F` say, the pictures.
+/// between surfaces, the shares of the lights and, as the features `F` say, the pictures and what a ray
+/// goes on through, at most `layers` surfaces.
 pub struct Around<Q, L, F> {
     pub list: materials::Value,
     pub sky: Lights,
@@ -100,6 +111,8 @@ pub struct Around<Q, L, F> {
     pub share: L,
     pub features: F,
     pub pictures: Kept,
+    pub transmission: Option<transmission::Value>,
+    pub layers: u32,
 }
 
 impl<Q: Finds, L, F: Members> Around<Q, L, F> {
@@ -113,6 +126,42 @@ impl<Q: Finds, L, F: Members> Around<Q, L, F> {
             RayQuery::<Oriented>::cast(&self.query, ray, reach).map(|h| h.to())
         }
     }
+
+    /// What a ray goes on through: only with transparency.
+    #[inline]
+    pub fn panes(&self) -> Option<Panes<'_, Q, impl Passes>> {
+        if !self.features.holds::<Transparent>() {
+            return None;
+        }
+        let (list, pics) = (self.transmission.as_ref()?, self.pictures.seen().textures());
+        let share = move |h: &Hit<Full>| transmission::share(list, pics, h.material, || on(h));
+        Some(Panes::new(&self.query, self.layers, Lets { share, clear: |material| transmission::number(list, material) > 0.0 }))
+    }
+
+    /// The light coming back along `ray` up to `reach` through `panes`, each surface met giving back
+    /// what `gives` says (the sky's light on a miss), nearest first, each step an f32 one: the way
+    /// of a technique.
+    #[inline]
+    pub fn through<S: Passes>(&self, panes: &Panes<Q, S>, ray: &Ray, reach: f32, gives: impl Fn(&Hit<Full>, &Ray) -> Rgb) -> [f32; 3] {
+        if self.features.holds::<MeshTextured>() {
+            gathered::<Behind, _, _>(panes, ray, reach, gives)
+        } else {
+            gathered::<Exiting, _, _>(panes, ray, reach, gives)
+        }
+    }
+}
+
+/// [`Around::through`] by a query asked for hits holding `I`.
+#[inline]
+fn gathered<I: Set, Q: RayQuery<I>, S: Passes>(panes: &Panes<Q, S>, ray: &Ray, reach: f32, gives: impl Fn(&Hit<Full>, &Ray) -> Rgb) -> [f32; 3] {
+    let mut light = Gathered::EYE;
+    panes.each(Way::first(panes.met(ray, reach), ray), |gone| reach - gone, |way, surface| {
+        if surface {
+            light.surface(*gives(&way.h, &way.ray), panes.share(&way.h));
+        }
+        light.left != [0.0; 3]
+    });
+    light.out
 }
 
 /// The run of the function `arriving` of a node made with the features `f`: what `arriving` (its
@@ -120,11 +169,12 @@ impl<Q: Finds, L, F: Members> Around<Q, L, F> {
 /// `port` as its dynamic form.
 pub fn run<F: Members, S: Arriving + Send + Sync + 'static>(
     io: &mut Io, port: usize, f: F,
-    arriving: impl Fn(&materials::Value, &Lights, &lights::Value, Asked, light_share::Value, Kept) -> S,
+    arriving: impl Fn(&materials::Value, &Lights, &lights::Value, Asked, light_share::Value, Kept, Option<&transmission::Value>) -> S,
 ) {
     let pictures = Kept::read(io, &f, PICTURES);
     let share = io.input::<light_share::Value>(SHARE).clone();
-    let made = arriving(io.input(1), io.input(2), io.input(3), ray_query::input(io, QUERY), share, pictures);
+    let transmission = f.holds::<Transparent>().then(|| io.input_if::<transmission::Value>(TRANSMISSION)).flatten();
+    let made = arriving(io.input(1), io.input(2), io.input(3), ray_query::input(io, QUERY), share, pictures, transmission);
     arriving_light::put(io, port, made);
 }
 

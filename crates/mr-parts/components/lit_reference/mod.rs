@@ -19,7 +19,7 @@ use crate::edges::{
     camera::Camera,
     light_share::{self, Coloured, Shares},
     medium_stretch::{Between, Stretches},
-    ray_query::{self, Behind, Full, Hit, Orientation, RayQuery, Set, panes::{layers, layers_knob, through}},
+    ray_query::{self, Behind, Full, Hit, Orientation, RayQuery, Set, panes::{BEHIND, layers, layers_knob, through}},
     sky_openness::{Occluded, Openness},
     the_world::lighting::{lights::{self, Light}, sky::{sun, Lighted, Lights}},
     the_world::materials::{self, transmission::{self, Transparent}},
@@ -103,7 +103,7 @@ pub fn colour<
     let a = Around { px, list, l, ls, asks: &asks, seen };
     let first: &Ray = &cam.ray(px, extent);
     let media = lit_shading::between(stretch, node.media, first, px);
-    through(h, first, panes.as_ref(), |met, i, c| media.as_ref().map_or(c, |m| m.arrives(met, i, c)), |h, ray| node.surface(h, ray, &a))
+    through(h, first, panes.as_ref(), |_| BEHIND, |met, i, c| media.as_ref().map_or(c, |m| m.arrives(met, i, c)), |h, ray| node.surface(h, ray, &a))
 }
 materials::seen_holdings!([ray_query::holdings] colour<C: Camera, L: Shares, N: Openness, A: Arriving, M: Stretches, Q: RayQuery<I>>(node: &Node, px: [u32; 2], extent: [u32; 2],
     h: &Hit<O>, list: &materials::Value, l: &Lights, ls: &lights::Value, cam: &C, share: &L,
@@ -117,7 +117,7 @@ impl DynNode for Node {
             let a = Around { px, list: i.list, l: &i.sky, ls: i.lights, asks: &i.asks, seen: i.seen };
             let media = i.media(self.media, ray, px);
             let arrives = |met: &[_], i, c| media.as_ref().map_or(c, |m| m.arrives(met, i, c));
-            through::<_, Behind, _, _>(h, ray, i.panes(self.layers).as_ref(), arrives, |h, ray| self.surface(h, ray, &a))
+            through::<_, Behind, _, _>(h, ray, i.panes(self.layers).as_ref(), |_| BEHIND, arrives, |h, ray| self.surface(h, ray, &a))
         });
     }
 }
