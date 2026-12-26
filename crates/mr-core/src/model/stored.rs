@@ -76,6 +76,11 @@ pub struct Combining {
     /// does not commute): those of one call land in the order written, the rounds' in the order
     /// run. Where no order is kept, one that does is refused.
     pub ordered: bool,
+    /// Whether it works word by word: [`Combining::name`] names a combine of one word, and two
+    /// elements combine as each word of the earlier with the same word of the later by it. An
+    /// API then lands an element of any number of words with its code of that one-word combine;
+    /// otherwise the name's code is of the whole element.
+    pub each_word: bool,
     /// The words of the element an index nothing lands on holds: combined with any value, that
     /// value.
     pub empty: &'static [u32],

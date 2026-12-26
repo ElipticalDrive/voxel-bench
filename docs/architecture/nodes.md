@@ -63,17 +63,19 @@ One that has to run regardless states itself not pure, or reads something that m
   index the empty value first and combines what lands. A scatter whose API runs the function several times per call writes nothing
   but scatters; any other scatter may sit beside other writes (owner, 2026-11-30).
 - **◇** A scatter may combine as its element's type states. The type states its combine once,
-  naming no API: the combine's name, whether the order values land in changes the result, and
-  the element an index nothing lands on holds. Each API's extension holds the combine's code
+  naming no API: the combine's name, whether the order values land in changes the result, whether
+  it works word by word (two elements combine word with word, each pair by the named combine of
+  one word), and the element an index nothing lands on holds. Each API's extension holds the combine's code
   under that name; a node scattering so in an API whose extension lacks it is refused, naming
   the type and the API. The rounds join such a scatter by the same combine, earlier rounds first,
   on the host or on the device holding it. An API landing values in any order (WGSL's atomics)
   refuses an ordered combine by name, and its results differ from another order's only by
   the rounding of the combine; a check of one bounds that, asking no bit equality.
   One more combine is one statement in a type and one entry in each API's extension.
-  **◇** An API refuses by name a stated combine it cannot land: WGSL lands one word per element,
-  every grid starting at zero, so a combine of a wider element or a non-zero empty element is
-  refused there.
+  **◇** An API refuses by name a stated combine it cannot land: WGSL lands one word at a time
+  (an element of several words only where its combine works word by word, each word by the code
+  of the one-word combine), every grid starting at zero, so a combine of a wider element that is
+  not word by word, or with a non-zero empty element, is refused there.
 - A once-a-frame function has no index: it reads the whole of an input (and may index it by
   a counter of its own, an abstraction compilation removes); "at its own index" stated on
   one is a mismatch of facts (owner, 2026-11-30).

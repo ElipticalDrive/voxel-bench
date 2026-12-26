@@ -1949,7 +1949,7 @@ const PLANTED: mr_core::Category = mr_core::Category::new("planted", "A planted 
 
 /// A combine named `name` whose empty element is zero.
 const fn combined(name: &'static str, ordered: bool) -> Option<mr_core::Combining> {
-    Some(mr_core::Combining { name, ordered, empty: &[0] })
+    Some(mr_core::Combining { name, ordered, each_word: false, empty: &[0] })
 }
 
 /// The [`Element`](mr_core::Element) of a planted type of one word, combined as `$combine` says;
@@ -1973,6 +1973,47 @@ macro_rules! one_word {
         }
     };
 }
+/// Planted elements of several words: a colour (three `f32`, summed each), a pair of whole
+/// numbers (summed each), and that pair stating its sum as of the whole element.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tint(pub [f32; 3]);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pair(pub [u32; 2]);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lump(pub [u32; 2]);
+
+/// The [`Element`](mr_core::Element) of a planted type of `$n` words, each a `$number` named as
+/// `$field`, summed by `$sum`, stated word by word if `$each_word`.
+macro_rules! several_words {
+    ($t:ident, $n:literal, $number:ident, [$(($field:literal, $word:literal)),*], $sum:literal, $each_word:literal, $to:expr, $from:expr) => {
+        impl mr_core::Element for $t {
+            const WORDS: usize = $n;
+            const TYPES: &'static [ApiType] = &[];
+            const CATEGORY: mr_core::Category = PLANTED;
+            const FIELDS: &'static [mr_core::Field] =
+                &[$(mr_core::Field { name: $field, word: $word, number: mr_core::Number::$number }),*];
+            const COMBINE: Option<mr_core::Combining> = Some(mr_core::Combining {
+                name: $sum,
+                ordered: false,
+                each_word: $each_word,
+                empty: &[0; $n],
+            });
+            #[inline]
+            fn write(&self, out: &mut Vec<u32>) {
+                out.extend(self.0.map($to));
+            }
+            #[inline]
+            fn read(words: &[u32]) -> Self {
+                $t(std::array::from_fn(|k| $from(words[k])))
+            }
+        }
+    };
+}
+several_words!(Tint, 3, F32, [("x", 0), ("y", 1), ("z", 2)], "f32 sum", true, f32::to_bits, f32::from_bits);
+several_words!(Pair, 2, U32, [("x", 0), ("y", 1)], "u32 sum", true, |v: u32| v, |w: u32| w);
+several_words!(Lump, 2, U32, [("x", 0), ("y", 1)], "u32 sum", false, |v: u32| v, |w: u32| w);
 one_word!(Count, combined("u32 sum", false), |v: u32| v, |w: u32| w);
 one_word!(Weight, combined("f32 sum", false), f32::to_bits, f32::from_bits);
 one_word!(Stray, combined("nowhere", false), |v: u32| v, |w: u32| w);
@@ -2012,6 +2053,7 @@ pub fn elements<T: mr_core::Element>(name: &'static str, (native, device): (&'st
         .stored(Stored {
             types: types(device, named),
             measure: mr_core::measure_of::<T>(),
+            fields: T::FIELDS,
             combine: T::COMBINE,
             ..Stored::new(T::WORDS, upload::<T>, download::<T>)
         })
@@ -2035,6 +2077,54 @@ pub fn sum(_: &Sum, _: [u32; 2], _: [u32; 2], v: &u32, count: &mut Vec<(u32, f32
     let (i, c, w) = sum_of(*v);
     count.push((i, 0.0, c));
     weight.push((i, 0.0, w));
+}
+
+/// The colour and pair [`Mix`] adds for `v`.
+pub fn mix_of(v: u32) -> (Tint, Pair) {
+    let f = v as f32;
+    (Tint([f * 0.1, f * 0.7, f * 1.3]), Pair([v, v * v]))
+}
+
+/// As [`Sum`], each v also into `tint` and `pair`, elements of several words ([`mix_of`]).
+pub struct Mix;
+
+pub const MIX: &str = concat!(module_path!(), "::{mix}");
+
+#[inline]
+pub fn mix(
+    _: &Mix,
+    _: [u32; 2],
+    _: [u32; 2],
+    v: &u32,
+    count: &mut Vec<(u32, f32, Count)>,
+    tint: &mut Vec<(u32, f32, Tint)>,
+    pair: &mut Vec<(u32, f32, Pair)>,
+) {
+    let (i, c, _) = sum_of(*v);
+    let (t, p) = mix_of(*v);
+    count.push((i, 0.0, c));
+    tint.push((i, 0.0, t));
+    pair.push((i, 0.0, p));
+}
+
+impl DynNode for Mix {
+    fn call(&mut self, _: usize, io: &mut Io) {
+        let v: &Vec<u32> = io.input(0);
+        let n = count(io.extent);
+        let (mut counts, mut tints, mut pairs) =
+            (vec![Count(0); n], vec![Tint::default(); n], vec![Pair::default(); n]);
+        for i in io.indices() {
+            let (at, c, _) = sum_of(v[i as usize]);
+            let (t, p) = mix_of(v[i as usize]);
+            let at = at as usize;
+            counts[at].0 += c.0;
+            tints[at].0 = std::array::from_fn(|k| tints[at].0[k] + t.0[k]);
+            pairs[at].0 = std::array::from_fn(|k| pairs[at].0[k] + p.0[k]);
+        }
+        io.put(0, counts);
+        io.put(1, tints);
+        io.put(2, pairs);
+    }
 }
 
 impl DynNode for Sum {

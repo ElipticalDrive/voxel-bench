@@ -68,8 +68,11 @@
 //!   once and `distance` is ignored (beside a nearest-wins scatter, in the last of its runs).
 //!   From one that declares it scatters as the element's type states, the value lands on the
 //!   index's word by this API's code of the type's combine (`extension::COMBINES`), in any
-//!   order, `distance` ignored: an ordered combine, an element of more than one word or an
-//!   empty element of other than zero words is refused by name.
+//!   order, `distance` ignored. An element of several words whose type states the combine word
+//!   by word lands each word so, each on its own atomic, by the code of the one-word combine
+//!   (the word of a number is the element's member of the name its type gives that number).
+//!   An ordered combine, an element of several words whose combine is not word by word and an
+//!   empty element of other than zero words are refused by name.
 //!   A function may scatter into several grids, each combined as it declares; beside a
 //!   nearest-wins scatter only other scatters may be written.
 //! - `$put.PORT(value)`: puts `value` at the call's own index of output `PORT`, from a function
@@ -200,6 +203,12 @@ fn taken(t: &mr_core::Field, from: &[mr_core::Field], declared: &[&str], ports: 
     })
 }
 
+/// The number an element of fields `fields` holds in its word `k`, by the name its type gives
+/// it, which is its member's in code.
+fn named(fields: &[mr_core::Field], k: usize) -> Option<&'static str> {
+    fields.iter().find(|f| f.word == k).map(|f| f.name)
+}
+
 /// The WGSL type of a port's stored element (placement checked it has one).
 fn element(p: &Port) -> &'static str {
     p.stored.and_then(|s| s.element(API)).expect("placement checked").name
@@ -275,7 +284,7 @@ impl Backend for Wgsl {
         if scatters(Some(Combine::Nearest)) && !decl.pure {
             return Err("a scatter in wgsl runs its function several times per call, so it must be pure".into());
         }
-        // A stated combine lands word by word, in any order, on a grid of zero words.
+        // A stated combine lands one word at a time, in any order, on a grid of zero words.
         for w in &decl.writes {
             let Write::Output { port, how: Out::Scatter(Combine::Stated, _) } = *w else { continue };
             let stored = plan.ports[plan.nodes[n].slots[port]].stored.expect("placement checked");
@@ -284,7 +293,12 @@ impl Backend for Wgsl {
                 return Err(format!("the combine `{}` is ordered, and wgsl lands values in any order", c.name));
             }
             if stored.words != 1 {
-                return Err(format!("the combine `{}` lands one word per element in wgsl; this element has {}", c.name, stored.words));
+                if !c.each_word {
+                    return Err(format!("the combine `{}` is not stated word by word, and wgsl lands one word at a time; this element has {}", c.name, stored.words));
+                }
+                if let Some(k) = (0..stored.words).find(|&k| named(stored.fields, k).is_none()) {
+                    return Err(format!("the combine `{}` lands word by word in wgsl, and the element's type names no number at its word {k}", c.name));
+                }
             }
             if c.empty.iter().any(|&w| w != 0) {
                 return Err(format!("the combine `{}` has an empty element of other than zero words, and wgsl starts every grid at zero", c.name));
@@ -1236,13 +1250,29 @@ fn shader(plan: &Plan, n: usize, f: usize) -> Result<Assembled, Invalid> {
                 scatters.push(Scatter { out, words, nearest: None });
                 let other = if nearest { " || sys_pass != 2u" } else { "" };
                 let c = ports[slot].stored.and_then(|s| s.combine).expect("refused when the node was made");
-                let at = format!("&sys_grid{port}[index]");
-                let land = extension::landed(c.name, &at, "w").expect("refused when the node was made");
+                let landed = |at: String| {
+                    extension::landed(c.name, &at, "w").expect("refused when the node was made")
+                };
+                // One word: the value's bits. Several (the combine word by word): each
+                // number of the element on its own word of the grid.
+                let body = if words == 1 {
+                    let land = landed(format!("&sys_grid{port}[index]"));
+                    format!("    let w = bitcast<u32>({e});\n{land}")
+                } else {
+                    let fields = ports[slot].stored.map_or(&[][..], |s| s.fields);
+                    let each: Vec<String> = (0..words)
+                        .map(|k| {
+                            let number = named(fields, k).expect("refused when the node was made");
+                            let land = landed(format!("&sys_grid{port}[index * {words}u + {k}u]"));
+                            format!("    {{\n    let w = bitcast<u32>(v.{number});\n{land}\n    }}")
+                        })
+                        .collect();
+                    format!("    let v = {e};\n{}", each.join("\n"))
+                };
                 entry += &format!(
                     "fn n{n}_scatter_{port}(index: u32, distance: f32, e: {element}) {{\n\
                      \x20   if (index >= sys_lens[{size}]{other}) {{ return; }}\n\
-                     \x20   let w = bitcast<u32>({e});\n\
-                     {land}\n\
+                     {body}\n\
                      }}\n"
                 );
                 continue;

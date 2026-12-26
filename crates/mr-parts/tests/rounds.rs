@@ -16,7 +16,9 @@
 //! type and the API. In wgsl, the rounds joined on the device, it equals the CPU's within the
 //! rounding of sums in any order; an ordered combine is refused there by name. Split across
 //! the CPU and the GPU, each share scattering into the whole grid, the shares' grids join by the
-//! same combine into the grid of one unit.
+//! same combine into the grid of one unit. Elements of several words whose combine is word by
+//! word (`mix`: colours and pairs of whole numbers) sum in wgsl as on the CPU, one not stated
+//! so is refused.
 //!
 //! Cycles sharing functions run as one block until none of their iterated edges carries
 //! items (`step`: an item v emits v / 2 and v / 3, so every cycle shrinks to nothing): two
@@ -348,6 +350,37 @@ fn $self.sum(px: vec2<u32>, extent: vec2<u32>, v: u32) {
 }
 ";
 
+/// As [`planted::mix`]: as `sum`, and colours and pairs of whole numbers summed too.
+fn mix() -> Component {
+    let stated = |port| out(port, Out::Scatter(Combine::Stated, flat(1)));
+    let f = decl("mix", Domain::Grid(flat(1)), vec![at(0, Access::AtOwn)], vec![stated(0), stated(1), stated(2)]);
+    let outputs = vec![
+        planted::elements::<planted::Count>("count", apis(), "u32"),
+        planted::elements::<planted::Tint>("tint", apis(), "Vec3"),
+        planted::elements::<planted::Pair>("pair", apis(), "vec2<u32>"),
+    ];
+    let mut c = component(vec![list("v"), list("size")], outputs, vec![f], |_| Box::new(planted::Mix), MIX);
+    c.code.push((apis().0, planted::MIX));
+    c
+}
+
+/// As [`planted::mix`].
+const MIX: &str = "
+fn $self.mix(px: vec2<u32>, extent: vec2<u32>, v: u32) {
+    let f = f32(v);
+    $scatter.count(v % 8u, 0.0, v);
+    $scatter.tint(v % 8u, 0.0, Vec3(f * 0.1, f * 0.7, f * 1.3));
+    $scatter.pair(v % 8u, 0.0, vec2<u32>(v, v * v));
+}
+";
+
+/// `mix` whose `pair` is of a type stating its sum as of the whole element.
+fn lumped() -> Component {
+    let mut c = mix();
+    c.outputs[2] = planted::elements::<planted::Lump>("pair", apis(), "vec2<u32>");
+    c
+}
+
 /// The size of the frame `square` gives.
 const SQUARE: [u32; 2] = [8, 8];
 
@@ -480,7 +513,7 @@ fn ask() -> Component {
 fn library() -> mr_core::Library {
     let mut lib = mr_parts::library();
     lib.components_mut().extend([("seed", mr_core::component_maker(seed)), ("tree", mr_core::component_maker(tree)), ("tree_near", mr_core::component_maker(tree_near)), ("step", mr_core::component_maker(step)), ("lift", mr_core::component_maker(lift)), ("spot", mr_core::component_maker(spot)), ("pass", mr_core::component_maker(pass)), ("filter", mr_core::component_maker(filter)), ("tally", mr_core::component_maker(tally)), ("ask", mr_core::component_maker(ask)), ("step_bare_a", mr_core::component_maker(step_bare::<0>)), ("step_bare_seen", mr_core::component_maker(step_bare::<2>))]);
-    lib.components_mut().extend([("ramp", mr_core::component_maker(ramp)), ("sum", mr_core::component_maker(sum)), ("stray", mr_core::component_maker(stray)), ("ordered_sum", mr_core::component_maker(ordered_sum)), ("square", mr_core::component_maker(square)), ("ramp_frame", mr_core::component_maker(|| over_frame(ramp(), 0))), ("sum_frame", mr_core::component_maker(|| over_frame(sum(), 1))), ("spot_frame", mr_core::component_maker(|| over_frame(spot(), 1))), ("pass_counts", mr_core::component_maker(pass_counts))]);
+    lib.components_mut().extend([("ramp", mr_core::component_maker(ramp)), ("sum", mr_core::component_maker(sum)), ("stray", mr_core::component_maker(stray)), ("ordered_sum", mr_core::component_maker(ordered_sum)), ("mix", mr_core::component_maker(mix)), ("lumped", mr_core::component_maker(lumped)), ("square", mr_core::component_maker(square)), ("ramp_frame", mr_core::component_maker(|| over_frame(ramp(), 0))), ("sum_frame", mr_core::component_maker(|| over_frame(sum(), 1))), ("spot_frame", mr_core::component_maker(|| over_frame(spot(), 1))), ("pass_counts", mr_core::component_maker(pass_counts))]);
     lib
 }
 
@@ -668,17 +701,26 @@ fn ramped(c: &str, fuse: bool) -> BuiltStructure {
         p.read("size", seed.out("size"));
         let v = p.read("v", r.out("v"));
         if fuse { v.fuse() } else { v.apart() };
-        shows(s, "count", p, "count");
-        shows(s, "weight", p, "weight");
+        for port in shown(c) {
+            shows(s, port, p, port);
+        }
     })
+}
+
+/// The outputs of the summing component `c`.
+fn shown(c: &str) -> &'static [&'static str] {
+    match c {
+        "mix" | "lumped" => &["count", "tint", "pair"],
+        _ => &["count", "weight"],
+    }
 }
 
 /// Each round's marks of the tree, lifted into a grid, summed in the cycle, which the work fed
 /// on reads; the edge from the lifted grid fused or apart.
-fn summed_rounds(fuse: bool) -> BuiltStructure {
+fn summed_rounds(c: &str, fuse: bool) -> BuiltStructure {
     built(|s| {
         let (seed, t, l) = (named(s, "s", "seed"), named(s, "t", "tree"), named(s, "l", "lift"));
-        let (p, g) = (named(s, "p", "sum"), named(s, "g", "pass_counts"));
+        let (p, g) = (named(s, "p", c), named(s, "g", "pass_counts"));
         t.read("first", seed.out("root"));
         for node in [t, l, p] {
             node.read("size", seed.out("size"));
@@ -689,8 +731,9 @@ fn summed_rounds(fuse: bool) -> BuiltStructure {
         g.read("in", t.out("next"));
         g.read("grid", p.out("count"));
         t.read("in", g.out("out")).iterated();
-        shows(s, "count", p, "count");
-        shows(s, "weight", p, "weight");
+        for port in shown(c) {
+            shows(s, port, p, port);
+        }
     })
 }
 
@@ -731,7 +774,7 @@ fn a_scatter_combined_as_its_type_states_folds_alone_and_over_the_rounds() {
     let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
     let lib = library();
     for fuse in [false, true] {
-        for (structure, (expected, _), what) in [(ramped("sum", fuse), &alone, "alone"), (summed_rounds(fuse), &rounds, "after the rounds")] {
+        for (structure, (expected, _), what) in [(ramped("sum", fuse), &alone, "alone"), (summed_rounds("sum", fuse), &rounds, "after the rounds")] {
             let mut p = Program::compile_with(&structure, &lib, wait).unwrap_or_else(|e| panic!("{e:?}"));
             let fused = p.edges().iter().any(|e| e.edge.contains(".v") && e.how == mr_core::EdgeHow::Fused);
             assert_eq!(fused, fuse, "{what}: {:?}", p.edges());
@@ -756,7 +799,7 @@ fn a_scatter_combined_as_its_type_states_on_the_device_is_the_cpu_sum_within_its
     let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
     let lib = library();
     for fuse in [false, true] {
-        for (structure, (_, n), what) in [(ramped("sum", fuse), sums_by_hand()[0].clone(), "alone"), (summed_rounds(fuse), sums_by_hand()[1].clone(), "after the rounds")] {
+        for (structure, (_, n), what) in [(ramped("sum", fuse), sums_by_hand()[0].clone(), "alone"), (summed_rounds("sum", fuse), sums_by_hand()[1].clone(), "after the rounds")] {
             let cpu = next_words(&mut Program::compile_with(&structure, &lib, wait).unwrap_or_else(|e| panic!("{e:?}")));
             let mut downloaded = vec![];
             for join_on_device in [true, false] {
@@ -784,6 +827,55 @@ fn a_scatter_combined_as_its_type_states_on_the_device_is_the_cpu_sum_within_its
     // An ordered combine is refused by wgsl, which lands values in any order, by name.
     let refused = format!("{:?}", Program::compile(&structure(&ramped("ordered_sum", false), true), &lib).map(|_| ()).expect_err("refused"));
     assert!(refused.contains("the combine `u32 sum` is ordered, and wgsl lands values in any order"), "{refused}");
+}
+
+#[test]
+fn elements_of_several_words_summed_on_the_device_are_the_cpu_sum_word_by_word() {
+    // Alone and after the rounds (joined on the device or the host): many colours and pairs of
+    // whole numbers added into 8 places of the grid. Whole numbers equal to the bit, each
+    // colour's channel within the rounding of a sum of `n` positive values in any order.
+    let _keep = mr_core::Keep::new();
+    let wait = Options { builds: mr_core::Builds::Wait, ..Options::default() };
+    let lib = library();
+    for fuse in [false, true] {
+        let ns = sums_by_hand().map(|(_, n)| n);
+        for (structure, n, what) in [(ramped("mix", fuse), ns[0], "alone"), (summed_rounds("mix", fuse), ns[1], "after the rounds")] {
+            let cpu = next_words(&mut Program::compile_with(&structure, &lib, wait).unwrap_or_else(|e| panic!("{e:?}")));
+            assert!(cpu["tint"].iter().filter(|w| **w != 0).count() >= 8 * 3, "{what}: colours landed");
+            for join_on_device in [true, false] {
+                let options = Options { join_on_device, ..wait };
+                let mut p = match Program::compile_with(&self::structure(&structure, true), &lib, options) {
+                    Err(e) if unopened(&e) => return eprintln!("no GPU: wgsl skipped"),
+                    made => made.unwrap_or_else(|e| panic!("{e:?}")),
+                };
+                for _ in 0..2 {
+                    let gpu = next_words(&mut p);
+                    assert_eq!(gpu["count"], cpu["count"], "{what}, fused {fuse}: the counts");
+                    assert_eq!(gpu["pair"], cpu["pair"], "{what}, fused {fuse}: the pairs");
+                    assert_eq!(gpu["tint"].len(), cpu["tint"].len());
+                    for (k, (g, c)) in gpu["tint"].iter().zip(&cpu["tint"]).enumerate() {
+                        let (g, c) = (f32::from_bits(*g), f32::from_bits(*c));
+                        let bound = (n - 1) as f32 * f32::EPSILON * c.abs();
+                        assert!((g - c).abs() <= bound, "{what}, fused {fuse}: word {k}: {g} on the GPU, {c} on the CPU");
+                    }
+                }
+            }
+        }
+    }
+    // A combine of several words not stated word by word is refused by name.
+    let refused = format!("{:?}", Program::compile(&structure(&ramped("lumped", false), true), &lib).map(|_| ()).expect_err("refused"));
+    assert!(refused.contains("the combine `u32 sum` is not stated word by word"), "{refused}");
+    // A scatter of one word is the text it was: the word the value's bits, at its index.
+    let p = Program::compile_with(&self::structure(&ramped("sum", false), true), &lib, wait).unwrap_or_else(|e| panic!("{e:?}"));
+    let (_, decl) = lib.apis().iter().find(|(n, _)| *n == apis().1).expect("wgsl");
+    let backend = (decl.open)((decl.reaches)()[0].device).unwrap_or_else(|e| panic!("{e}"));
+    let node = p.plan().nodes.iter().position(|n| n.id == "p").expect("the sum");
+    let source = backend.source(p.plan(), node, 0).expect("wgsl text");
+    let head = format!("fn n{node}_scatter_0(index: u32, distance: f32, e: u32) {{");
+    let body = "    let w = bitcast<u32>(e);\natomicAdd(&sys_grid0[index], w);\n}\n";
+    let text = source.split_once(&head).expect("its scatter").1;
+    let guard = text.trim_start().split_once('\n').expect("the guard").1;
+    assert!(guard.starts_with(body), "{source}");
 }
 
 #[test]
@@ -856,7 +948,7 @@ fn a_node_split_by_cells_far_apart_in_every_round_gives_what_the_loop_does() {
     let mut ran = 0;
     for devices in [["cpu", "cpu"], ["cpu", "gpu"], ["gpu", "gpu"]] {
         // The grid each round's marks are lifted into, a share of it each device's or member's.
-        let mut across = shared_out(&summed_rounds(false), "l", ["t.mark", "l.m"], devices);
+        let mut across = shared_out(&summed_rounds("sum", false), "l", ["t.mark", "l.m"], devices);
         if devices[0] == devices[1] {
             mr_testing::edge_mut(&mut across, "l.v", "p.v").from = mr_testing::end("joined.whole");
             across.nodes.push(mr_testing::node_of("joined", "join"));
