@@ -617,11 +617,27 @@ type Shown = (Vec<u32>, mr_core::Stored);
 /// The first generator the type of `input` lists: its name, its declaration and its output of
 /// the type.
 fn listed(lib: &Library, input: &Port) -> Option<(&'static str, Component, &'static str)> {
-    input.generators.iter().find_map(|g| {
+    listed_at(lib, input, 0)
+}
+
+/// The generator of number `nth` of those the type of `input` lists, the last where there are
+/// fewer: its name, its declaration and its output of the type.
+fn listed_at(lib: &Library, input: &Port, nth: usize) -> Option<(&'static str, Component, &'static str)> {
+    let gives = |g: &&'static str| {
         let c = lib.component(g)?;
         let port = c.outputs.iter().find(|o| o.typed() == input.typed())?.name;
         Some((*g, c, port))
-    })
+    };
+    input.generators.iter().filter_map(gives).take(nth + 1).last()
+}
+
+/// The most generators listed by an input of `c`, or of a generator [`fed_whole`] feeds it from.
+fn feedings(lib: &Library, c: &Component) -> usize {
+    let of = |input: &Port| {
+        let from = |n| listed_at(lib, input, n).map_or(0, |(_, made, _)| feedings(lib, &made));
+        (0..input.generators.len()).map(from).fold(input.generators.len(), usize::max)
+    };
+    c.inputs.iter().map(of).max().unwrap_or(1).max(1)
 }
 
 /// Feeds each input of node `into` of `g` (component `c`) but `but` from the first generator its
@@ -634,14 +650,15 @@ fn fed(g: &mut BuiltStructure, lib: &Library, into: &str, c: &Component, but: Op
     }
 }
 
-/// Every input of node `into` of `c` fed by the first generator its type lists, node `INTO_i{K}` for input K, and so on, each generator's inputs fed alike.
-fn fed_whole(g: &mut BuiltStructure, lib: &Library, into: &str, c: &Component) {
+/// Every input of node `into` of `c` fed by the generator of number `nth` of those its type lists
+/// ([`listed_at`]), node `INTO_i{K}` for input K, and so on, each generator's inputs fed alike.
+fn fed_whole(g: &mut BuiltStructure, lib: &Library, into: &str, c: &Component, nth: usize) {
     for (i, input) in c.inputs.iter().enumerate() {
-        let (from, made, port) = listed(lib, input).unwrap_or_else(|| panic!("no generator gives input `{}` of `{into}`", input.name));
+        let (from, made, port) = listed_at(lib, input, nth).unwrap_or_else(|| panic!("no generator gives input `{}` of `{into}`", input.name));
         let id = format!("{into}_i{i}");
         g.nodes.push(node_of(&id, from));
         g.edges.push(link(&format!("{id}.{port}"), &format!("{into}.{}", input.name)));
-        fed_whole(g, lib, &id, &made);
+        fed_whole(g, lib, &id, &made, nth);
     }
 }
 
@@ -676,13 +693,13 @@ fn probed(
     (generator, made, port): (&str, &Component, &str),
     (name, probe): (&str, &Component),
     at: usize,
-    unit: &str,
+    (unit, nth): (&str, usize),
 ) -> Option<Vec<Shown>> {
     let mut g = on_device(unit);
     g.nodes.extend([node_of("g", generator), in_k("p", name)]);
     g.edges.push(link(&format!("g.{port}"), &format!("p.{}", probe.inputs[at].name)));
     // A generator made from other types' values (a ray query of a volume) is fed by theirs.
-    fed_whole(&mut g, lib, "g", made);
+    fed_whole(&mut g, lib, "g", made, nth);
     fed(&mut g, lib, "p", probe, Some(at));
     show(&mut g, "out", &format!("p.{}", probe.outputs[0].name));
     three_frames(lib, &g)
@@ -690,8 +707,10 @@ fn probed(
 
 /// A generator of open functions moves each frame whoever calls them: read only by code on the
 /// GPU (skipped where it cannot be opened), each frame differs from the native one of its number
-/// in fewer of its elements, in the type's measure, than from any other; no two native frames are
-/// equal.
+/// in fewer of its elements, in the type's measure, than from any other that differs. What feeds it
+/// may stand still (no change to the world, an eye moved by whole cells) or move where the probe
+/// does not look, so it is fed by the generators listed first, then by the next, until no two
+/// native frames are equal: one feeding has to give that.
 #[test]
 fn a_generator_read_only_on_the_gpu_moves_as_natively() {
     let _keep = mr_core::Keep::new();
@@ -714,24 +733,31 @@ fn a_generator_read_only_on_the_gpu_moves_as_natively() {
         for port in c.outputs.iter().filter(|o| o.stored_form().is_none()) {
             let (probe, at) = mr_core::check::probe_of(&made, port.typed()).expect("a probe of the generator's open type");
             found += 1;
-            let on = |unit| probed(&lib, (generator, c, port.name), (probe.name, &probe.component), at, unit);
-            let native = on("cpu").expect("the CPU");
-            let Some(gpu) = on("gpu") else {
-                eprintln!("SKIPPED: {generator} on the GPU");
-                continue;
-            };
-            for (f, ours) in gpu.iter().enumerate() {
-                let own = differing(ours, &native[f]);
-                for g in (0..native.len()).filter(|&g| g != f) {
-                    let moved = differing(&native[f], &native[g]) > 0;
-                    assert!(moved, "{generator}: native frames {f} and {g} are equal");
-                    let other = differing(ours, &native[g]);
+            let mut moved = false;
+            for nth in 0..feedings(&lib, c) {
+                let on = |unit| probed(&lib, (generator, c, port.name), (probe.name, &probe.component), at, (unit, nth));
+                let native = on("cpu").expect("the CPU");
+                let Some(gpu) = on("gpu") else {
+                    eprintln!("SKIPPED: {generator} on the GPU");
+                    moved = true;
+                    break;
+                };
+                let pairs = (0..native.len()).flat_map(|f| (0..native.len()).map(move |g| (f, g))).filter(|(f, g)| f != g);
+                let (differ, equal): (Vec<_>, Vec<_>) = pairs.partition(|&(f, g)| differing(&native[f], &native[g]) > 0);
+                for (f, g) in differ {
+                    let (own, other) = (differing(&gpu[f], &native[f]), differing(&gpu[f], &native[g]));
                     assert!(
                         own < other,
-                        "{generator}: frame {f} on the GPU differs in {own} from the native one, in {other} from frame {g}"
+                        "{generator} (feeding {nth}): frame {f} on the GPU differs in {own} from the native one, in {other} from frame {g}"
                     );
                 }
+                moved = equal.is_empty();
+                if moved {
+                    break;
+                }
+                println!("{generator} (feeding {nth}): native frames equal: {equal:?}");
             }
+            assert!(moved, "{generator}: some native frames are equal, whichever generators feed it");
         }
     }
     assert!(found > 0, "no generator of open functions");
@@ -748,7 +774,7 @@ fn elements(lib: &Library, (name, c, port): (&str, &Component, &Port), seeds: im
         if c.knobs.iter().any(|k| k.name == "seed") {
             g.nodes[0].knobs.push(("seed".into(), seed.into()));
         }
-        fed_whole(&mut g, lib, "g", c);
+        fed_whole(&mut g, lib, "g", c, 0);
         if port.stored_form().is_some() {
             show(&mut g, "out", &format!("g.{}", port.name));
         } else {
