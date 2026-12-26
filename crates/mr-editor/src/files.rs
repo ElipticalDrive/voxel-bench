@@ -18,9 +18,17 @@ type Work = Box<dyn FnOnce() -> Then + Send>;
 pub enum Way {
     Read,
     Write,
-    /// Reads or writes a file of the editor's own (what the chooser shows of a program,
-    /// what the editor keeps): no command waits for it, and the toolbar does not say it.
+    /// Reads a file for the editor itself (what the chooser shows of a program): no command
+    /// waits for it, and the toolbar does not say it.
     Aside,
+    /// Writes a file of the editor's own (what it keeps): as little waited for or said.
+    Keep,
+}
+
+impl Way {
+    fn writes(self) -> bool {
+        matches!(self, Way::Write | Way::Keep)
+    }
 }
 
 struct Job {
@@ -98,6 +106,12 @@ impl Files {
         found
     }
 
+    /// Lets go of every job that only reads: none is waited for, and what it finds is not made.
+    pub fn leave_reads(&mut self) {
+        self.jobs.retain(|j| j.way.writes());
+        self.start();
+    }
+
     pub fn busy(&self) -> bool {
         !self.jobs.is_empty()
     }
@@ -121,7 +135,7 @@ impl Files {
     pub fn words(&self) -> Vec<String> {
         let name = |p: &Path| p.file_name().map_or(p.display().to_string(), |n| n.to_string_lossy().into_owned());
         let way = |w: Way| if w == Way::Read { "reading" } else { "writing" };
-        let said = self.jobs.iter().filter(|j| j.way != Way::Aside);
+        let said = self.jobs.iter().filter(|j| !matches!(j.way, Way::Aside | Way::Keep));
         said.map(|j| format!("{} {}", way(j.way), name(&j.path))).collect()
     }
 }

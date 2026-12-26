@@ -769,9 +769,11 @@ impl Editor {
         }
     }
 
-    /// Waits for every file's work to end, making what each found; what was refused.
+    /// Waits for every file being written, making what each found; what was refused. Jobs that
+    /// only read are let go.
     pub(crate) fn finish_files(&mut self) -> Vec<String> {
         let mut refused = vec![];
+        self.files.leave_reads();
         while self.files.busy() {
             for then in self.files.wait() {
                 if let Err(e) = then(self) {

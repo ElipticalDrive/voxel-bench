@@ -533,7 +533,7 @@ impl Store {
                 // refused once it failed, and asked again once what the file is to hold changes.
                 let path = self.dir.join(file);
                 self.written.insert(file, text.clone());
-                editor.files.put(&path.clone(), Way::Aside, move || {
+                editor.files.put(&path.clone(), Way::Keep, move || {
                     let done = write(&path, &text);
                     Box::new(move |_: &mut Editor| done) as Then
                 });
@@ -546,7 +546,8 @@ impl Store {
         }
     }
 
-    /// The editor closes: what is kept is written before it returns, and no draft stays.
+    /// The editor closes: what is kept is written before it returns, and no draft stays. What is
+    /// only read is not waited for: a program read is built first, which may take minutes.
     pub fn end(&mut self, editor: &mut Editor) {
         self.keep(editor, true);
         editor.finish_files();

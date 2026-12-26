@@ -1487,6 +1487,33 @@ fn what_is_kept_survives_and_what_does_not_read_is_ignored() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// The window closes though a program listed is still being read (its host built, say), which may
+/// take as long as it likes; what the editor keeps is written all the same.
+#[test]
+fn leaving_waits_for_nothing_only_read() {
+    let ctx = egui::Context::default();
+    let dir = config("leaving");
+    let mut app = App::kept(&[], None, dir.clone(), Launch::TestThread);
+    app.logic(&ctx);
+    let (end, ends) = std::sync::mpsc::channel::<()>();
+    let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let says = ended.clone();
+    app.editor.files.put(&dir.join("read.rs"), mr_editor::files::Way::Aside, move || {
+        let _ = ends.recv_timeout(Duration::from_secs(5));
+        says.store(true, std::sync::atomic::Ordering::Release);
+        Box::new(|_: &mut mr_editor::editor::Editor| Ok(()))
+    });
+    app.editor.push(Command::parse("scale 1.5").unwrap());
+    app.editor.push(Command::Quit);
+    app.logic(&ctx);
+    assert!(app.editor.leave && !ended.load(std::sync::atomic::Ordering::Acquire), "leaving waited for what is only read");
+    let scales = fs::read_to_string(dir.join("scales")).unwrap();
+    assert!(scales.contains("1.5"), "{scales}");
+    end.send(()).unwrap();
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// What was kept while a program was drawn as a graph reads without a word: where its boxes were,
 /// that programs open as text, the pane of the drawing, in the centre or in a dock.
 #[test]

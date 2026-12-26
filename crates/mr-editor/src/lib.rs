@@ -72,6 +72,8 @@ pub struct App {
     script: Option<Script>,
     store: Option<Store>,
     close_at: Option<Instant>,
+    /// Whether the window waits for the editor's answer to a close.
+    closing: window::Closing,
     /// The window is to be sized from its screen once the screen's size is known (no size of it
     /// is kept).
     pub sized_from_screen: bool,
@@ -96,7 +98,7 @@ impl App {
         }
         // Before the window opens: its first frame has them.
         editor.settle();
-        App { editor, ui: ui::Ui::default(), script, store: None, close_at: None, sized_from_screen: false }
+        App { editor, ui: ui::Ui::default(), script, store: None, close_at: None, closing: Default::default(), sized_from_screen: false }
     }
 
     /// As it was left, with the programs at `paths` open in place of those that were, if any are
@@ -138,6 +140,9 @@ impl App {
             if self.script.is_some() {
                 eprintln!("the script: {why}");
             }
+        }
+        if self.editor.asking.is_some() {
+            self.closing.set(false);
         }
         if let Some(store) = &mut self.store {
             match self.editor.leave {
@@ -235,14 +240,14 @@ pub fn run(paths: &[String]) -> Result<(), String> {
     };
     let mut app = App { close_at, ..app };
     // The window goes at once, whatever its renderers are at.
-    let leaving = app.editor.hand_over();
+    let (leaving, closing) = (app.editor.hand_over(), app.closing.clone());
     let made = Box::new(move |cc: &eframe::CreationContext| {
         app.editor.window = cc.wgpu_render_state.clone().map(window::Window::of);
         // A size kept wins; a script sizes its window itself.
         app.sized_from_screen = app.script.is_none() && cc.storage.is_none_or(|s| s.get_string(KEPT_WINDOW).is_none());
         Ok(Box::new(app) as Box<dyn eframe::App>)
     });
-    let ran = eframe::run_native("multirenderer", options, made).map_err(|e| format!("cannot open a window: {e}"));
+    let ran = window::open("multirenderer", options, made, closing).map_err(|e| format!("cannot open a window: {e}"));
     leaving.wait();
     ran
 }

@@ -37,6 +37,9 @@ proc-macro2 = { version = "1", default-features = false, features = ["span-locat
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing", "visit"] }
 pollster = "1"
 wgpu = "30"
+winit = "0.30"
+# What eframe says of a window it could not open.
+log = "0.4"
 # The Vulkan wgpu's devices are driven through (wgpu's own version): memory shared between processes.
 ash = { version = "0.38", default-features = false }
 rustix = { version = "1", default-features = false, features = ["process", "std"] }
@@ -50,7 +53,7 @@ pollster.workspace = true
 softbuffer = "0.4"
 # An HDR window's surface: the wgpu the GPU parts are driven through.
 wgpu.workspace = true
-winit = "0.30"
+winit.workspace = true
 
 [dev-dependencies]
 mr-testing.workspace = true

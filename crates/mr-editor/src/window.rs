@@ -1,7 +1,11 @@
 //! The device the window is drawn by: how it is opened, so that what programs give in shared memory
 //! is opened there, and the pictures made on it ([`mr_parts::paint`]). Where there is no window,
 //! or its device opens no shared memory, every output is asked for as its words.
-use std::sync::Arc;
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant};
 
 use eframe::{
     egui_wgpu::{RenderState, WgpuConfiguration, WgpuSetup},
@@ -11,6 +15,127 @@ use egui::{TextureId, Vec2};
 use mr_core::compile::Output;
 use mr_parts::display::{Display, WHITE_POINT};
 use mr_parts::paint::{self, Painters};
+use winit::{
+    application::ApplicationHandler,
+    event::{DeviceEvent, DeviceId, StartCause, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    window::WindowId,
+};
+
+/// Whether the window is to be closed and the editor has not answered yet, by leaving or by asking
+/// what becomes of unsaved edits.
+#[derive(Clone, Default)]
+pub struct Closing(Arc<AtomicBool>);
+
+impl Closing {
+    pub fn asked(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Answered, or asked for.
+    pub fn set(&self, asked: bool) {
+        self.0.store(asked, Ordering::Relaxed);
+    }
+}
+
+/// How often a frame is made while the window is to be closed.
+const CLOSING: Duration = Duration::from_millis(50);
+
+/// eframe's application, its window closed also where the display asks for no frame of it: covered
+/// or minimised, a window is given none on Wayland, and eframe hears of a close in a frame alone.
+struct Closed<'a> {
+    app: eframe::EframeWinitApplication<'a>,
+    closing: Closing,
+    /// The editor's own window: the first any event is of, the others being opened by its frames.
+    own: Option<WindowId>,
+    /// When a frame was last made for the close.
+    made: Option<Instant>,
+}
+
+impl ApplicationHandler<eframe::UserEvent> for Closed<'_> {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if *self.own.get_or_insert(id) == id && event == WindowEvent::CloseRequested {
+            self.closing.set(true);
+        }
+        self.app.window_event(event_loop, id, event);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let (Some(own), true) = (self.own, self.closing.asked()) {
+            if self.made.is_none_or(|t| t.elapsed() >= CLOSING) {
+                self.app.window_event(event_loop, own, WindowEvent::RedrawRequested);
+                self.made = Some(Instant::now());
+            }
+            self.app.about_to_wait(event_loop);
+            let next = Instant::now() + CLOSING;
+            if !matches!(event_loop.control_flow(), ControlFlow::WaitUntil(t) if t <= next) {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(next));
+            }
+        } else {
+            self.app.about_to_wait(event_loop);
+        }
+    }
+
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.app.resumed(event_loop);
+    }
+
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        self.app.new_events(event_loop, cause);
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: eframe::UserEvent) {
+        self.app.user_event(event_loop, event);
+    }
+
+    fn device_event(&mut self, event_loop: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
+        self.app.device_event(event_loop, id, event);
+    }
+
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.app.suspended(event_loop);
+    }
+
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        self.app.exiting(event_loop);
+    }
+
+    fn memory_warning(&mut self, event_loop: &ActiveEventLoop) {
+        self.app.memory_warning(event_loop);
+    }
+}
+
+/// The last error eframe logged: run on a loop not its own, it says nowhere else why it ended.
+struct Logged(Mutex<Option<String>>);
+
+static LOGGED: Logged = Logged(Mutex::new(None));
+
+impl log::Log for Logged {
+    fn enabled(&self, of: &log::Metadata) -> bool {
+        of.level() == log::Level::Error && of.target().starts_with("eframe")
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(record.args().to_string());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// Opens the window named `name` as `options` say, what `made` makes in it; returns when it is
+/// closed, or with why it could not go on.
+pub fn open(name: &str, options: eframe::NativeOptions, made: eframe::AppCreator, closing: Closing) -> Result<(), String> {
+    if log::set_logger(&LOGGED).is_ok() {
+        log::set_max_level(log::LevelFilter::Error);
+    }
+    let events = EventLoop::with_user_event().build().map_err(|e| e.to_string())?;
+    let app = eframe::create_native(name, options, made, &events);
+    events.run_app(&mut Closed { app, closing, own: None, made: None }).map_err(|e| e.to_string())?;
+    let logged = LOGGED.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+    logged.map_or(Ok(()), Err)
+}
 
 /// A window's device.
 pub struct Window {

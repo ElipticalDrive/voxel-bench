@@ -19,6 +19,8 @@ egui_extras.workspace = true
 png.workspace = true
 proc-macro2.workspace = true
 syn.workspace = true
+log.workspace = true
+winit.workspace = true
 
 [dev-dependencies]
 mr-testing.workspace = true

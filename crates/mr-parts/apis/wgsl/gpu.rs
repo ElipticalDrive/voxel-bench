@@ -40,7 +40,13 @@ pub(crate) struct Gpu {
     /// The instance it is of ([`instance`]), open while any GPU is; `None`: another's, of a device
     /// opened elsewhere ([`Gpu::over`]).
     _instance: Option<Arc<wgpu::Instance>>,
+    /// Whether it is another's device, who goes on using it while work is waited for here
+    /// ([`Gpu::over`]).
+    lent: bool,
 }
+
+/// How often a device lent is asked whether it finished: a small part of a frame.
+const ASKED: Duration = Duration::from_micros(250);
 
 /// Work the system itself submitted ([`Gpu::submitted`]).
 pub(crate) struct Submitted {
@@ -350,7 +356,7 @@ impl Gpu {
     /// A device opened elsewhere, of the adapter `info` tells of, for what is done on it from here:
     /// nothing of the device itself is changed.
     pub(super) fn over(device: &wgpu::Device, queue: &wgpu::Queue, info: &wgpu::AdapterInfo) -> Gpu {
-        Gpu::made(device.clone(), queue.clone(), info.name.clone(), info.device_type)
+        Gpu { lent: true, ..Gpu::made(device.clone(), queue.clone(), info.name.clone(), info.device_type) }
     }
 
     fn made(device: wgpu::Device, queue: wgpu::Queue, name: String, kind: wgpu::DeviceType) -> Gpu {
@@ -367,6 +373,7 @@ impl Gpu {
             gone: Arc::default(),
             built: Mutex::default(),
             _instance: None,
+            lent: false,
         }
     }
 
@@ -578,9 +585,25 @@ impl Gpu {
     /// does not, the panic was another and goes on. What the wait took before it crashed is at
     /// most a [`Told`], which is let go. So this is for ends hardly ever met: whether a call is
     /// finished is learnt by polling without a wait ([`Given::finished`]).
+    ///
+    /// wgpu holds the device for as long as it waits: another thread presenting a frame of it, or
+    /// destroying what is on it, stands still until the wait ends. So a device lent is asked
+    /// again and again ([`ASKED`]) and left free between.
     fn finished(&self, last: &wgpu::SubmissionIndex, timeout: Option<Duration>) -> bool {
         let wait = |timeout| self.poll(wgpu::PollType::Wait { submission_index: Some(last.clone()), timeout });
         match timeout {
+            _ if self.lent && timeout != Some(Duration::ZERO) => {
+                let began = Instant::now();
+                loop {
+                    if self.finished(last, Some(Duration::ZERO)) {
+                        return true;
+                    }
+                    if timeout.is_some_and(|t| began.elapsed() >= t) {
+                        return false;
+                    }
+                    std::thread::sleep(ASKED);
+                }
+            }
             None => wait(None),
             Some(_) => catch_unwind(AssertUnwindSafe(|| wait(timeout))).unwrap_or_else(|panic| {
                 self.there();
@@ -1265,6 +1288,34 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         gpu.call(None, || gpu.queue.submit([]));
         assert_eq!(gpu.gone.get(), None);
+    }
+
+    /// While a thread waits for long work on a device lent to it, whom it is of goes on using it, as a
+    /// window presents a frame: what takes the device's lock whole returns before the work ends.
+    #[test]
+    fn a_wait_on_a_device_lent_keeps_it_from_nobody() {
+        let own = match Gpu::open(&[""]) {
+            Ok(g) => g,
+            Err(e) => return eprintln!("SKIPPED: {e}"),
+        };
+        let lent = Gpu::over(&own.device, &own.queue, &own.device.adapter_info());
+        let words = 16 << 20;
+        let (from, to, other) = (lent.output(words), lent.output(words), lent.output(1));
+        let mut long = own.device.create_command_encoder(&Default::default());
+        for _ in 0..1000 {
+            long.copy_buffer_to_buffer(&from, 0, &to, 0, 4 * words as u64);
+        }
+        let work = lent.submitted([long.finish()]);
+        let last = work.last.clone();
+        std::thread::scope(|s| {
+            let waits = s.spawn(|| lent.wait(work));
+            std::thread::sleep(Duration::from_millis(20));
+            assert!(!waits.is_finished(), "the work is too short to show it");
+            other.destroy();
+            assert!(!own.finished(&last, Some(Duration::ZERO)), "the device was held until the work ended");
+            waits.join().unwrap();
+        });
+        assert!(own.finished(&last, Some(Duration::ZERO)));
     }
 
     /// A buffer of one device used on another is refused, saying so, though both hold one made as
