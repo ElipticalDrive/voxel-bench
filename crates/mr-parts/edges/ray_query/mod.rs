@@ -178,6 +178,18 @@ pub(crate) fn exit_of(ray: &Ray, cell: [i32; 3]) -> f32 {
     })
 }
 
+/// Where `ray`, starting within the cell `cell`, came into it: how far behind its origin (a `t` of at
+/// most 0) and the orientation of the face, the nearest of the planes it came into the cell's slab
+/// by on each axis it moves along; none where it moves along none.
+#[inline]
+pub(crate) fn entry_of(ray: &Ray, cell: [i32; 3]) -> Option<(f32, [f32; 3])> {
+    let planes = (0..3).filter(|&a| ray.dir[a] != 0.0).map(|a| {
+        let side = cell[a] as f32 + if ray.dir[a] > 0.0 { 0.0 } else { 1.0 };
+        ((side - ray.origin[a]) / ray.dir[a], a)
+    });
+    planes.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(t, a)| (t.min(0.0), face(Some(a), ray.dir)))
+}
+
 /// The parts of a hit that follow from what every hit holds (its cell and the ray), given by
 /// the type where a query does not give them ([`mr_core::Follows`], [`Hit::followed`]): where
 /// the ray leaves the hit's cell ([`Exit`]), and that it states no place in the texture map

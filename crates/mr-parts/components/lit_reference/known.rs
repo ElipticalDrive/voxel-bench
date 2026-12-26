@@ -227,6 +227,20 @@ fn answers_of(through: bool, coloured: bool, between: bool) -> Vec<Known> {
         vec![of(through, of(coloured, [0.75, 0.578125, 1.1875], [0.75, 0.59375, 1.0]), [0.875, 0.625, 1.375])],
         vec![of(through, of(coloured, [0.875, 0.828125, 1.6875], [0.875, 0.84375, 1.5]), [1.0, 0.875, 1.875])],
     );
+    // The solid touching the pane, its face theirs: as with space between.
+    let touching = case(
+        ["a solid face touching a pane, each asking its own share", "a solid face touching a pane, light arriving"],
+        Look {
+            hits: vec![slab(1.0, 2)],
+            slabs: vec![slab(1.0, 2), slab(2.0, 1)],
+            suns: &SUNS[..1],
+            told: |p, _| if p[2] == before(1.0) { [1.0; 3] } else if p[2] > 1.99 && p[2] < 2.0 { [0.5, 0.25, 0.75] } else { NEVER },
+            openness: None,
+            media: NONE,
+        },
+        vec![of(through, of(coloured, [0.75, 0.578125, 1.1875], [0.75, 0.59375, 1.0]), [0.875, 0.625, 1.375])],
+        vec![of(through, of(coloured, [0.875, 0.828125, 1.6875], [0.875, 0.84375, 1.5]), [1.0, 0.875, 1.875])],
+    );
     // How open the sky is dims the sky's light alone: to -z half of the ambient (0.1875, 0.09375,
     // 0.375) plus the sun whole (0.25, 0.0625, 1); to +y three quarters of the colour, the sun
     // beside the face; with no orientation all of it. Light arriving: the sky taken as open.
@@ -287,7 +301,7 @@ fn answers_of(through: bool, coloured: bool, between: bool) -> Vec<Known> {
         vec![of(through && between, [0.23046875; 3], [0.375; 3])],
         vec![of(through && between, [0.296875, 0.36328125, 0.49609375], white)],
     );
-    [shares, turned, sky, two, behind, dimmed, body, border, apart, media].into_iter().flatten().collect()
+    [shares, turned, sky, two, behind, touching, dimmed, body, border, apart, media].into_iter().flatten().collect()
 }
 
 /// The answers of a node made with every feature.

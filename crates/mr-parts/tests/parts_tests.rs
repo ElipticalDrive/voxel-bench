@@ -13,6 +13,7 @@
 #[path = "area_light.rs"] mod area_light;
 #[path = "asked_outputs.rs"] mod asked_outputs;
 #[path = "asynchronous.rs"] mod asynchronous;
+#[path = "behind_blocks.rs"] mod behind_blocks;
 #[path = "binding.rs"] mod binding;
 #[path = "boundary.rs"] mod boundary;
 #[path = "builds.rs"] mod builds;
