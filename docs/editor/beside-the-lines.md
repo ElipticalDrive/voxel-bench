@@ -77,6 +77,7 @@ the lines, the legend and this document read one table of marks.
 | a line of the source on orange | it makes what is selected |
 | a line of the source on red, red words after it | a reason names what the line makes, or the build fails at it |
 | a red `⚠` before a name | a reason names it (hover: the reasons; selected, they stand under it) |
+| a grey `ℹ` before a name | two of its inputs are expected to be of the same data, and nothing guarantees it (hover: what each is of; selected, it stands under it): it works on what it is given |
 | a component in red | the library has none of that name |
 | an edge's other end in red, red words after it | a reason names the edge |
 | `by hand` | it is changed in the source's text alone (hover: why) |

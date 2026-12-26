@@ -24,6 +24,7 @@ pub enum Key {
     LinePicked,
     LineWrong,
     Fault,
+    Apart,
     Unknown,
     Wrong,
     ByHand,
@@ -72,6 +73,8 @@ pub fn look(key: Key) -> Look {
 
 /// A node a reason names.
 pub(crate) const WARNING: &str = glyph!(warning);
+/// A node the program has something to tell of.
+pub(crate) const INFORMATION: &str = glyph!(information);
 /// The name an edge is observed under follows it.
 pub(crate) const OBSERVED: &str = glyph!(observed);
 /// After what a click chooses another of.
@@ -85,7 +88,7 @@ pub(crate) const UNCHANGED: &str = glyph!(unchanged);
 pub(crate) const ROUNDS: &str = glyph!(rounds);
 pub(crate) const BUILDING: &str = glyph!(building);
 /// Every glyph and text above, as the scan of the drawing's sources knows them.
-pub const GLYPHS: &[&str] = &[WARNING, OBSERVED, OPEN, READS, READERS, UNCHANGED, ROUNDS, BUILDING];
+pub const GLYPHS: &[&str] = &[WARNING, INFORMATION, OBSERVED, OPEN, READS, READERS, UNCHANGED, ROUNDS, BUILDING];
 
 const fn words(words: Color32) -> Look {
     Look { words, fill: Color32::TRANSPARENT }
@@ -98,6 +101,7 @@ pub static MARKS: &[Mark] = &[
     Mark { key: Key::LinePicked, mark: "a line of the source on orange", means: "it makes what is selected", sample: "s.add(..)", look: Look { words: BRIGHT, fill: Color32::from_rgba_premultiplied(38, 26, 10, 41) } },
     Mark { key: Key::LineWrong, mark: "a line of the source on red, red words after it", means: "a reason names what the line makes, or the build fails at it", sample: "why", look: Look { words: RED, fill: Color32::from_rgba_premultiplied(42, 16, 14, 46) } },
     Mark { key: Key::Fault, mark: concat!("a red `", glyph!(warning), "` before a name"), means: "a reason names it (hover: the reasons; selected, they stand under it)", sample: WARNING, look: words(RED) },
+    Mark { key: Key::Apart, mark: concat!("a grey `", glyph!(information), "` before a name"), means: "two of its inputs are expected to be of the same data, and nothing guarantees it (hover: what each is of; selected, it stands under it): it works on what it is given", sample: INFORMATION, look: words(Color32::from_gray(150)) },
     Mark { key: Key::Unknown, mark: "a component in red", means: "the library has none of that name", sample: "component", look: words(RED) },
     Mark { key: Key::Wrong, mark: "an edge's other end in red, red words after it", means: "a reason names the edge", sample: "node.port", look: words(RED) },
     Mark { key: Key::ByHand, mark: "`by hand`", means: "it is changed in the source's text alone (hover: why)", sample: "by hand", look: words(DIM) },
@@ -345,7 +349,17 @@ pub fn item(editor: &Editor, open: &Open, item: &Item) -> Vec<String> {
         }
     }
     out.extend(reasons(lib, open, item).into_iter().map(|r| format!("The program says: {r}")));
+    out.extend(information(open, item).into_iter().map(|i| format!("For information: {i}.")));
     out
+}
+
+/// What the program running tells of `item` for information, nothing being wrong: where a node's
+/// inputs expected to be of the same data are not known to be ([`mr_core::identity`]). Nothing
+/// while the structure shown does not compile, as what runs is of another.
+pub fn information(open: &Open, item: &Item) -> Vec<String> {
+    let status = open.session.status().filter(|_| open.session.reasons().is_empty());
+    let apart = status.map_or(&[][..], |s| &s.apart);
+    apart.iter().filter(|a| matches!(item, Item::Node(id) if *id == a.node)).map(|a| a.to_string()).collect()
 }
 
 /// The reasons that name `item`; of a node, why the library refuses its component's description too.

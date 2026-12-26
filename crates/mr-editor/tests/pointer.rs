@@ -1124,7 +1124,9 @@ fn every_mark_is_painted_as_its_row_says() {
     let rounds: Holds = |h| ran(h).into_iter().find(|n| n.1 > 1).map(|n| n.0);
     let unchanged: Holds = |h| ran(h).into_iter().find(|n| n.1 == 0).map(|n| n.0);
     let timed: Holds = |h| h.app.editor.shown().unwrap().session.status().and_then(|s| s.node_times().first().map(|n| n.0.clone()));
+    let apart: Holds = |h| h.app.editor.shown().unwrap().session.status().and_then(|s| s.apart.first().map(|a| a.node.clone()));
     let by_run: &[(Mark, &str, &[&str], Holds)] = &[
+        (Mark::Apart, "discover-incremental-gpu", &[], apart),
         (Mark::Building, "spine", &["option swap_checks 2"], building),
         (Mark::Rounds, "discover", &[], rounds),
         (Mark::Unchanged, "spine", &[], unchanged),

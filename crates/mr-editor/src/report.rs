@@ -188,6 +188,7 @@ fn told(status: &Status, graph: &BuiltStructure, library: &Described, out: &mut 
         dropped,
         cores_over,
         diverted,
+        apart,
     } = status;
 
     let counts: [(&str, u64, &str); 5] = [
@@ -291,6 +292,11 @@ fn told(status: &Status, graph: &BuiltStructure, library: &Described, out: &mut 
         .map(|f| vec![Cell::at(graph, &f.output), names(&f.supported), names(&f.left_out), names(&f.does_not_apply), names(&f.unsupported)]);
     const FEATURES: &[Column] = &[("output", false), ("supported", false), ("left out", false), ("does not apply", false), ("unsupported", false)];
     out.push(Group::new("features", "features", FEATURES, rows.collect()));
+
+    if !apart.is_empty() {
+        let rows = apart.iter().map(|a| vec![Cell::at(graph, &a.node), Cell::new(a.to_string())]).collect();
+        out.push(Group::new("apart", "inputs of different data", &[("node", false), ("what they are of", false)], rows));
+    }
 
     if !joins.is_empty() {
         let rows = joins.iter().map(|j| {

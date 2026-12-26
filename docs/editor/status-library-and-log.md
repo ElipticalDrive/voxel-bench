@@ -8,7 +8,10 @@ wanted marked); `against the rate wanted` (the judgements per circumstance: spee
 interval); `counts` (device waits, functions run and batches run in the last frame, bytes passed
 on and pieces dropped by gates); `asynchronous values` (arrived and replaced); `devices`; `placement` (each node's
 component, unit and what it runs in); `builds` (function, API, when, seconds, size, how;
-failures and those under way); `swap checks`; `joining parts` (of the program's groups, where there are any); `features` (per output: supported, left out,
+failures and those under way); `swap checks`; `inputs of different data` (each node two of whose
+inputs are expected to be of the same data and not known to be, what each is of and where they
+part; where there are any);
+`joining parts` (of the program's groups, where there are any); `features` (per output: supported, left out,
 unsupported); `edges` (how each came out; folded at first); `builds kept on disk` (per
 API, with the limit, and `clear`). A node's or edge's name in a table selects it.
 

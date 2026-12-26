@@ -94,6 +94,27 @@ fn the_status_lists_what_the_program_reports() {
     }
 }
 
+/// A node given two storages of one world is told of for information: in the status, in the log
+/// once and in the words of the node, naming both inputs and storages; no reason names it, and
+/// no other node is told of.
+#[test]
+fn a_node_given_two_storages_is_told_of_and_nothing_is_wrong() {
+    let mut e = editor("discover-incremental-gpu", &[]);
+    until_shown(&mut e, SIZE, "frames", |e| e.compiled() && open(e).session.status().is_some_and(|s| !s.ran.is_empty()));
+    let apart = open(&e).session.status().unwrap().apart.clone();
+    let [a] = &apart[..] else { panic!("one node: {apart:?}") };
+    let rows = rows(&e, "apart");
+    assert!(rows.len() == 1 && rows[0][0].item == Some(Item::Node(a.node.clone())) && rows[0][1].text == a.to_string(), "{rows:?}");
+    assert_eq!(said(&e, Kind::Other).iter().filter(|l| **l == a.to_string()).count(), 1);
+    let g = open(&e).doc.graph().clone();
+    for n in &g.nodes {
+        let lines = mr_editor::explain::item(&e, open(&e), &Item::Node(n.id.clone()));
+        let told = lines.iter().filter(|l| l.starts_with("For information: ")).count();
+        assert_eq!(told, usize::from(n.id == a.node), "{}: {lines:?}", n.id);
+    }
+    assert!(open(&e).session.reasons().is_empty());
+}
+
 #[test]
 fn builds_and_swap_checks_appear_as_they_finish() {
     let mut e = editor("spine", &["option swap_checks 2"]);

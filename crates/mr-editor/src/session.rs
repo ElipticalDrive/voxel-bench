@@ -625,6 +625,7 @@ struct Told {
     failures: Vec<Invalid>,
     swaps: Vec<SwapCheck>,
     features: Vec<String>,
+    apart: Vec<mr_core::identity::Apart>,
 }
 
 impl Run {
@@ -792,6 +793,10 @@ impl Run {
             say.push(Said::new(Kind::Other, "", n.clone()));
         }
         told.features = unrequested;
+        for a in s.apart.iter().filter(|a| !told.apart.contains(a)) {
+            say.push(Said::new(Kind::Other, a.node.clone(), a.to_string()));
+        }
+        told.apart.clone_from(&s.apart);
         // One said as a build of its own is not said twice.
         let known = |f: &Invalid| s.builds.iter().any(|b| b.function == f.at && b.how.is_err());
         for f in s.build_failures.iter().filter(|f| !told.failures.contains(f) && !known(f)) {

@@ -18,7 +18,7 @@ use crate::{
     doc::{EdgeId, Edit, Item, Made},
     editor::{Editor, Open},
     cost::{self, Heat, NodeCost},
-    explain::{self, BUILDING, Key, OBSERVED, OPEN, Pointed, READERS, READS, ROUNDS, UNCHANGED, WARNING, look},
+    explain::{self, BUILDING, INFORMATION, Key, OBSERVED, OPEN, Pointed, READERS, READS, ROUNDS, UNCHANGED, WARNING, look},
     gesture,
     ui::tip::Tip,
     values::number,
@@ -361,6 +361,9 @@ impl Beside {
             if !faults.is_empty() {
                 ui.add(Label::new(seen.words(WARNING).color(look(Key::Fault).words))).tip(faults.join("\n"));
             }
+            if let Made::Item(item) = made && let told = explain::information(seen.open, item) && !told.is_empty() {
+                ui.add(Label::new(seen.words(INFORMATION).color(look(Key::Apart).words))).tip(told.join("\n"));
+            }
             match made {
                 Made::Item(item) => self.name(seen, item, ui, did),
                 Made::Unit(name) => _ = seen.weak(ui, format!("unit {name}")),
@@ -461,6 +464,9 @@ impl Beside {
                 let Some(n) = g.nodes.iter().find(|n| n.id == *name) else { return };
                 let about = seen.editor.library.node(g, n);
                 inspector::said(ui, &faults);
+                for told in explain::information(open, item) {
+                    ui.add(Label::new(seen.words(told).color(look(Key::Apart).words)).wrap());
+                }
                 ui.horizontal_wrapped(|ui| {
                     seen.placed(ui, n, true, by_hand, did);
                     let runs = open.session.status().filter(|_| open.session.reasons().is_empty());

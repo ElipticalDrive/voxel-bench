@@ -13,6 +13,7 @@ use std::{
 /// `concat!` (the rows of [`explain::MARKS`]) and the constants of [`explain`] drawn from.
 macro_rules! glyph {
     (warning) => { "⚠" };
+    (information) => { "ℹ" };
     (observed) => { "👁" };
     (open) => { "⏷" };
     (rounds) => { "↻" };
