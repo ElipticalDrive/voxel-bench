@@ -513,7 +513,7 @@ impl std::fmt::Display for Compared {
                     .filter(|(_, n)| **n > 0)
                     .map(|(bits, n)| match bits {
                         0 | 1 => format!("{n} by {bits}"),
-                        _ => format!("{n} by {}-{}", 1u64 << (bits - 1), (1u64 << bits) - 1),
+                        _ => format!("{n} by {}-{}", 1u64 << (bits - 1), u64::MAX >> (64 - bits)),
                     })
                     .collect();
                 format!("{} {} ({} steps; largest {largest})", k.name, k.count, by.join(", "))
@@ -3405,5 +3405,14 @@ mod tests {
         let mut truth = score(0, None);
         truth.outputs[0].kinds[0].name = TRUTH;
         assert_eq!(beyond(truth, 0), 0);
+    }
+
+    /// A difference of as many steps as a u64 holds (a number against none) is said as any other.
+    #[test]
+    fn the_furthest_difference_is_said() {
+        let mut far = score(0, Some(u64::MAX));
+        far.outputs[0].measure = Some(|_, _, _| vec![]);
+        let said = far.outputs[0].to_string();
+        assert!(said.contains(&format!("by {}-{}", 1u64 << 63, u64::MAX)), "{said}");
     }
 }
